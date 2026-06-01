@@ -1,0 +1,15 @@
+ วิธีใช้
+เปิดทดสอบ (ไม่ต้อง build):
+
+double-click run-electron.bat
+หรือบน Linux:
+
+bash run-electron.sh
+Build เป็น .exe (Windows installer):
+
+double-click build-win.bat
+→ ได้ไฟล์ใน dist/ — Setup.exe + portable .exe
+
+Build บน Linux (.AppImage + .deb):
+
+bash build-linux.sh

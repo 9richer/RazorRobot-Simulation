@@ -1,0 +1,617 @@
+/* ============================================================
+ *  exec.js — Arduino-style async interpreter
+ *  Execution model: setup() once → loop() forever
+ * ============================================================ */
+
+const BREAK_SIG    = Symbol('break');
+const CONTINUE_SIG = Symbol('continue');
+class ReturnSig { constructor(v) { this.v = v; } }
+
+// ─── Scoped environment ──────────────────────────────────────
+class Env {
+  constructor(parent = null) { this.vars = new Map(); this.parent = parent; }
+  get(name) {
+    if (this.vars.has(name)) return this.vars.get(name);
+    if (this.parent) return this.parent.get(name);
+    throw new Error(`ตัวแปร '${name}' ยังไม่ได้ประกาศ`);
+  }
+  set(name, val) {
+    let e = this;
+    while (e) { if (e.vars.has(name)) { e.vars.set(name, val); return; } e = e.parent; }
+    this.vars.set(name, val);
+  }
+  define(name, val) { this.vars.set(name, val); }
+  has(name)  { return this.vars.has(name) || (this.parent ? this.parent.has(name) : false); }
+  child()    { return new Env(this); }
+}
+
+// ─── Arduino constants pre-loaded into global env ────────────
+const ARDUINO_GLOBALS = {
+  HIGH: 1, LOW: 0, INPUT: 0, OUTPUT: 1, INPUT_PULLUP: 2,
+  true: 1, false: 0,
+  LED_BUILTIN: 13,
+  PI: Math.PI, TWO_PI: Math.PI * 2, HALF_PI: Math.PI / 2,
+  // Analog pins (Uno numbering)
+  A0: 14, A1: 15, A2: 16, A3: 17, A4: 18, A5: 19, A6: 20, A7: 21,
+};
+
+// ─── Executor ────────────────────────────────────────────────
+class Executor {
+  constructor(sim, onLog) {
+    this.sim     = sim;
+    this.onLog   = onLog;
+    this.funcs   = {};
+    this.global  = new Env();
+    this.stopped = false;
+    this._iter   = 0;
+    this._lastAdvMs  = 0;   // เวลา sim ครั้งล่าสุดที่ _yield เห็น (กันเดินซ้ำกับ delay)
+    this._lastTickMs = 0;   // นาฬิกาจริงครั้งล่าสุดที่ _yield เดินเวลา
+    this._pendingSim = 0;   // เวลา sim ที่ยังต้องเดินเป็น sub-step (วินาที)
+    this._startMs = 0;
+  }
+
+  stop() { this.stopped = true; this.sim._stopped = true; }
+
+  async _yield() {
+    if (this.stopped) throw new Error('Stopped');
+
+    // ── ปล่อย event loop ทุกครั้ง เพื่อให้ performance.now() อัปเดตจริง ──
+    // ถ้าไม่ await เลย → JS วน sync → now() คืนค่าเดิม → realElapsed=0 ตลอด → หุ่นไม่ขยับ
+    await new Promise(r => setTimeout(r, 0));
+
+    // ── Export vars snapshot → DataPanel Variables tab (throttled ทุก 300ms real-time) ──
+    // FIX BUG-D: ทำให้ Variables tab แสดงค่าตัวแปลจริงขณะรัน
+    {
+      const _envNow = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      if (_envNow - (this._lastEnvExport ?? 0) > 300) {
+        this._lastEnvExport = _envNow;
+        const snap = {};
+        this.global.vars.forEach((v, k) => {
+          snap[k] = typeof v === 'number' ? v : String(v ?? '');
+        });
+        window._lastExecEnv = snap;
+      }
+    }
+
+    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+    // ถ้า delay/sleep เพิ่งเดินเวลา sim → resync เพื่อไม่เดินซ้ำ
+    if (this.sim._simMs !== this._lastAdvMs) {
+      this._lastAdvMs  = this.sim._simMs;
+      this._lastTickMs = now;
+      this._pendingSim = 0;
+      return;
+    }
+
+    // สะสมเวลา sim จากเวลาจริงที่ผ่านไป
+    const realElapsed = now - this._lastTickMs;
+    if (realElapsed >= 1) {  // ≥1ms (ไม่ใช่ 16ms — เพราะ setTimeout(0) กิน ~4ms อยู่แล้ว)
+      this._pendingSim += realElapsed * this.sim.speedFactor / 1000;
+      this._lastTickMs = now;
+    }
+
+    // เดิน 1 sub-step จากคิว
+    if (this._pendingSim > 0.0001) {
+      const MAX_STEP_CELL = 0.05;
+      const maxSpd = this.sim.physics?.MAX_SPD ?? 4.5;
+      const spdNow = Math.max(Math.abs(this.sim._state.m1), Math.abs(this.sim._state.m2)) / 100 * maxSpd;
+      const dt = spdNow > 0.001
+        ? Math.min(this._pendingSim, MAX_STEP_CELL / spdNow, 0.016)
+        : Math.min(this._pendingSim, 0.016);
+      this.sim._advance(dt);
+      this._pendingSim -= dt;
+      this._lastAdvMs = this.sim._simMs;
+
+      // วาดภาพเมื่อหมด sub-step ในคิว
+      if (this._pendingSim < 0.001) {
+        this.sim.draw();
+      }
+    }
+  }
+
+  // ── Entry point ───────────────────────────────────────────
+  async run(ast) {
+    this.stopped      = false;
+    this.sim._stopped = false;
+    this._iter        = 0;
+    this._lastAdvMs   = 0;
+    this._pendingSim  = 0;
+    this._lastTickMs  = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    this._startMs     = Date.now();
+    this.funcs        = {};
+    this.global       = new Env();
+
+    // Load Arduino constants
+    for (const [k, v] of Object.entries(ARDUINO_GLOBALS)) this.global.define(k, v);
+
+    // Collect all function declarations first
+    for (const node of ast.body) {
+      if (node.type === 'FuncDecl' && node.body) this.funcs[node.name] = node;
+    }
+
+    // Run global variable declarations
+    for (const node of ast.body) {
+      if (node.type === 'VarDecl') {
+        this.global.define(node.name, node.init ? await this._expr(node.init, this.global) : 0);
+      } else if (node.type === 'ArrayDecl') {
+        await this._execStmt(node, this.global);
+      }
+    }
+
+    // ── Execution model (รองรับหลายภาษา) ──────────────────
+    //   Arduino: setup() ครั้งเดียว → loop() วนไม่จบ
+    //   C-style: main() ครั้งเดียว
+    //   Script (Python/JS): รันจากบนลงล่าง ไม่ต้องมีฟังก์ชันหลัก
+    if (this.funcs['setup']) await this._call('setup', [], this.global);
+
+    if (this.funcs['loop']) {
+      while (!this.stopped) {
+        await this._yield();
+        await this._call('loop', [], this.global);
+      }
+    } else if (this.funcs['main']) {
+      await this._call('main', [], this.global);
+    } else if (!this.funcs['setup']) {
+      // Script mode: ไม่มี setup/loop/main → รัน global statements จากบนลงล่าง
+      for (const node of ast.body) {
+        if (this.stopped) break;
+        if (node.type === 'FuncDecl' || node.type === 'VarDecl' || node.type === 'ArrayDecl') continue;
+        await this._execStmt(node, this.global);
+      }
+    }
+  }
+
+  // ── Function call ─────────────────────────────────────────
+  async _call(name, args, env) {
+    const bi = this._builtins[name];
+    if (bi) return await bi.call(this, args);
+
+    const fn = this.funcs[name];
+    if (!fn) throw new Error(`ไม่พบฟังก์ชัน ${name}()`);
+
+    const local = env.child();
+    fn.params.forEach((p, i) => local.define(p.name, args[i] ?? 0));
+    const r = await this._block(fn.body, local);
+    return r instanceof ReturnSig ? r.v : 0;
+  }
+
+  // ── Block / Statement ─────────────────────────────────────
+  async _block(node, env) {
+    const local = env.child();
+    for (const s of node.body) {
+      const r = await this._execStmt(s, local);
+      if (r === BREAK_SIG || r === CONTINUE_SIG || r instanceof ReturnSig) return r;
+    }
+  }
+
+  async _execStmt(node, env) {
+    await this._yield();
+    switch (node.type) {
+      case 'Block':    return this._block(node, env);
+      case 'FuncDecl': if (node.body) this.funcs[node.name] = node; return;
+
+      case 'VarDecl': {
+        const v = node.init ? await this._expr(node.init, env) : 0;
+        env.define(node.name, v); return;
+      }
+      case 'ArrayDecl': {
+        let arr;
+        if (node.init) { arr = []; for (const el of node.init.elems) arr.push(await this._expr(el, env)); }
+        else { const sz = node.size ? Math.max(0, await this._expr(node.size, env)|0) : 0; arr = new Array(sz).fill(0); }
+        env.define(node.name, arr); return;
+      }
+
+      case 'ExprStmt': await this._expr(node.expr, env); return;
+
+      case 'If': {
+        const cond = await this._expr(node.cond, env);
+        if (cond) return this._execStmt(node.then, env);
+        if (node.els) return this._execStmt(node.els, env);
+        return;
+      }
+
+      case 'Switch': {
+        const val = await this._expr(node.val, env);
+        let matched = false;
+        for (const c of node.cases) {
+          if (!matched && c.value !== null) {
+            const cv = await this._expr(c.value, env);
+            if (cv == val) matched = true;
+          }
+          if (matched || c.value === null) {
+            matched = true;
+            for (const s of c.body) {
+              const r = await this._execStmt(s, env);
+              if (r === BREAK_SIG) return;
+              if (r === CONTINUE_SIG || r instanceof ReturnSig) return r;
+            }
+          }
+        }
+        return;
+      }
+
+      case 'While': {
+        while (true) {
+          await this._yield();
+          if (!await this._expr(node.cond, env)) break;
+          const r = await this._execStmt(node.body, env);
+          if (r === BREAK_SIG) break;
+          if (r === CONTINUE_SIG) continue;
+          if (r instanceof ReturnSig) return r;
+        }
+        return;
+      }
+
+      case 'DoWhile': {
+        do {
+          await this._yield();
+          const r = await this._execStmt(node.body, env);
+          if (r === BREAK_SIG) break;
+          if (r === CONTINUE_SIG) continue;
+          if (r instanceof ReturnSig) return r;
+          if (!await this._expr(node.cond, env)) break;
+        } while (true);
+        return;
+      }
+
+      case 'For': {
+        const fe = env.child();
+        if (node.init) await this._execStmt(node.init, fe);
+        while (true) {
+          await this._yield();
+          if (node.cond && !await this._expr(node.cond, fe)) break;
+          const r = await this._execStmt(node.body, fe);
+          if (r === BREAK_SIG) break;
+          if (r instanceof ReturnSig) return r;
+          if (node.upd) await this._expr(node.upd, fe);
+        }
+        return;
+      }
+
+      case 'Return': return new ReturnSig(node.val ? await this._expr(node.val, env) : 0);
+      case 'Break':    return BREAK_SIG;
+      case 'Continue': return CONTINUE_SIG;
+
+      default: throw new Error(`Unknown stmt: ${node.type}`);
+    }
+  }
+
+  // ── Expressions ───────────────────────────────────────────
+  async _expr(node, env) {
+    switch (node.type) {
+      case 'Num':   return node.value;
+      case 'Str':   return node.value;
+      case 'Ident': return env.get(node.name);
+
+      case 'Index': {
+        const arr = await this._expr(node.array, env);
+        const idx = await this._expr(node.index, env);
+        return Array.isArray(arr) ? (arr[idx|0] ?? 0) : 0;
+      }
+
+      case 'BinOp': {
+        const l = await this._expr(node.left, env);
+        const r = await this._expr(node.right, env);
+        return this._binop(node.op, l, r);
+      }
+
+      case 'Unary': return this._unary(node, env);
+
+      case 'Ternary': {
+        const c = await this._expr(node.cond, env);
+        return c ? this._expr(node.then, env) : this._expr(node.els, env);
+      }
+
+      case 'Assign': {
+        const val = await this._evalAssign(node, env);
+        await this._assignTo(node.target, val, env);
+        return val;
+      }
+
+      case 'Call': {
+        const args = [];
+        for (const a of node.args) args.push(await this._expr(a, env));
+        return this._call(node.name, args, env);
+      }
+
+      case 'MethodCall': {
+        const args = [];
+        for (const a of node.args) args.push(await this._expr(a, env));
+        return this._methodCall(node.obj, node.method, args, env);
+      }
+
+      case 'Member': {
+        // e.g., Serial (just return object ref as string)
+        const obj = await this._expr(node.obj, env);
+        return obj?.[node.prop] ?? 0;
+      }
+
+      default: throw new Error(`Unknown expr: ${node.type}`);
+    }
+  }
+
+  async _methodCall(objNode, method, args, env) {
+    // Determine object name for built-in objects
+    const objName = objNode.type === 'Ident' ? objNode.name : null;
+
+    if (objName === 'Serial') {
+      const str = args.map(a => typeof a === 'number'
+        ? (Number.isInteger(a) ? String(a) : a.toFixed(4))
+        : String(a ?? '')).join('');
+      if (method === 'println') this.onLog(str);
+      else if (method === 'print') this.onLog(str);
+      else if (method === 'begin') {} // ignore baud rate
+      return 0;
+    }
+
+    // String methods on actual string values
+    const obj = await this._expr(objNode, env);
+    if (typeof obj === 'string') {
+      if (method === 'length')    return obj.length;
+      if (method === 'charAt')    return obj.charCodeAt(args[0]|0);
+      if (method === 'indexOf')   return obj.indexOf(String(args[0]??''));
+      if (method === 'substring') return obj.substring(args[0]|0, args[1]|0);
+      if (method === 'toInt')     return parseInt(obj) || 0;
+      if (method === 'toFloat')   return parseFloat(obj) || 0;
+    }
+    return 0;
+  }
+
+  _binop(op, l, r) {
+    switch (op) {
+      case '+': return typeof l === 'string' || typeof r === 'string' ? String(l)+String(r) : l+r;
+      case '-': return l-r; case '*': return l*r;
+      case '/': return r!==0 ? l/r : 0;
+      case '%': return r!==0 ? l%r : 0;
+      case '==': return +(l==r); case '!=': return +(l!=r);
+      case '<':  return +(l<r);  case '>':  return +(l>r);
+      case '<=': return +(l<=r); case '>=': return +(l>=r);
+      case '&&': return +(l&&r); case '||': return +(l||r);
+      default: return 0;
+    }
+  }
+
+  async _unary(node, env) {
+    if (node.op === '!')   return +(!(await this._expr(node.expr, env)));
+    if (node.op === 'neg') return -(await this._expr(node.expr, env));
+    if (node.op === 'cast')return +(await this._expr(node.expr, env));
+    if (node.op === '~')   return ~(await this._expr(node.expr, env));
+    const cur = await this._expr(node.expr, env);
+    if (node.op === '++pre')  { await this._assignTo(node.expr, cur+1, env); return cur+1; }
+    if (node.op === '--pre')  { await this._assignTo(node.expr, cur-1, env); return cur-1; }
+    if (node.op === '++post') { await this._assignTo(node.expr, cur+1, env); return cur; }
+    if (node.op === '--post') { await this._assignTo(node.expr, cur-1, env); return cur; }
+  }
+
+  async _evalAssign(node, env) {
+    if (node.op === '=') return this._expr(node.value, env);
+    const cur = await this._expr(node.target, env);
+    const rhs = await this._expr(node.value, env);
+    return { '+=':cur+rhs, '-=':cur-rhs, '*=':cur*rhs, '/=':rhs?cur/rhs:0, '%=':cur%rhs }[node.op] ?? cur;
+  }
+
+  async _assignTo(target, val, env) {
+    if (target.type === 'Ident')  { env.set(target.name, val); return; }
+    if (target.type === 'Index')  {
+      const arr = await this._expr(target.array, env);
+      if (Array.isArray(arr)) arr[await this._expr(target.index, env)|0] = val;
+      return;
+    }
+  }
+
+  // ── Built-in Arduino / robot functions ────────────────────
+  get _builtins() {
+    const sim  = this.sim;
+    const self = this;
+
+    const fmtLog = (args) => {
+      if (!args.length) return '';
+      if (typeof args[0] === 'string') {
+        // printf-style substitution
+        let i = 1;
+        return args[0].replace(/%[-+]?\d*\.?\d*[diouxXeEfFgGscp%]/g, (m) => {
+          if (m === '%%') return '%';
+          const v = args[i++];
+          if (m.includes('d')||m.includes('i')) return String(Math.trunc(+v||0));
+          if (m.includes('f')||m.includes('F')) return (+v||0).toFixed(2);
+          if (m.includes('s')) return String(v??'');
+          return String(v??'');
+        });
+      }
+      return args.map(a => typeof a==='number' ? (Number.isInteger(a)?a:+a.toFixed(4)) : String(a??'')).join(' ');
+    };
+
+    const builtins = {
+      // ── Arduino I/O ──
+      async pinMode([pin, mode]) { sim.pinMode(pin|0, mode|0); },
+      async digitalWrite([pin, val]) { sim.digitalWrite(pin|0, val|0); },
+      digitalRead([pin])  { return sim.digitalRead(pin|0); },
+      analogRead([pin])   { return sim.analogRead(pin|0); },
+      async analogWrite([pin, val]) { sim.analogWrite(pin|0, Math.max(0,Math.min(255, val|0))); },
+
+      // ── Timing ──
+      async delay([ms=0]) { await sim.sleep(Math.max(0, ms)); },
+      async delayMicroseconds([us=0]) { await sim.sleep(Math.max(0, us/1000)); },
+      // ใช้เวลา simulation (_simMs) ให้ตรงกับ delay() — ไม่เพี้ยนเมื่อปรับ speed slider
+      millis()  { return Math.floor(sim._simMs); },
+      micros()  { return Math.floor(sim._simMs * 1000); },
+
+      // ── Serial ──
+      // (handled by _methodCall for Serial.print/println)
+
+      // ── Output / legacy ──
+      async lcd(args) { self.onLog(fmtLog(args)); },
+      async printf(args) { self.onLog(fmtLog(args)); },
+      async Serial_println(args) { self.onLog(fmtLog(args)); },
+
+      // ── Audio ──
+      async beep([freq=1000, dur=200]) { sim.playBeep(freq, dur); await sim.sleep(dur); },
+
+      // ── Launcher ───────────────────────────────────────────
+      async kickF() { if(sim.kickF) sim.kickF(); await sim.sleep(300); },
+      async kickB() { if(sim.kickB) sim.kickB(); await sim.sleep(300); },
+      async tone([pin, freq, dur=200]) { sim.playBeep(freq, dur); if (dur) await sim.sleep(dur); },
+      noTone() {},
+
+      // ── ANT-S2 Robot Library ──────────────────────────────
+      motorL([v=0])          { sim._state.m1 = Math.max(-100, Math.min(100, +v||0)); },
+      motorR([v=0])          { sim._state.m2 = Math.max(-100, Math.min(100, +v||0)); },
+      fd([p=50])             { const s=Math.min(100,Math.abs(+p||0)); sim.setMotors(s, s); },
+      fd2([l=0,r=0])         { sim.setMotors(Math.max(-100,Math.min(100,+l||0)), Math.max(-100,Math.min(100,+r||0))); },
+      bk([p=50])             { const s=Math.min(100,Math.abs(+p||0)); sim.setMotors(-s, -s); },
+      bk2([l=0,r=0])         { const a=Math.min(100,Math.abs(+l||0)),b=Math.min(100,Math.abs(+r||0)); sim.setMotors(-a,-b); },
+      ao()                   { sim.hardBrake(); },
+      // ── Spin / Turn ───────────────────────────────────────
+      sr([p=50])             { const s=Math.min(100,Math.abs(+p||0)); sim.setMotors( s,-s); },
+      sl([p=50])             { const s=Math.min(100,Math.abs(+p||0)); sim.setMotors(-s, s); },
+      tr([p=50])             { const s=Math.min(100,Math.abs(+p||0)); sim.setMotors( s, 0); },
+      tl([p=50])             { const s=Math.min(100,Math.abs(+p||0)); sim.setMotors( 0, s); },
+      stop_motor()           { sim.hardBrake(); },
+      // ── Buzzer ────────────────────────────────────────────
+      async Beep([freq=1000,dur=200]) { sim.playBeep(+freq||1000,+dur||200); await sim.sleep(+dur||200); },
+      async sleep([ms=1000]) { await sim.sleep(ms); },
+
+      // ── Math ──
+      abs([x=0])           { return Math.abs(x); },
+      sqrt([x=0])          { return Math.sqrt(Math.max(0,x)); },
+      pow([x=0,y=0])       { return Math.pow(x,y); },
+      sq([x=0])            { return x*x; },
+      sin([x=0])           { return Math.sin(x); },
+      cos([x=0])           { return Math.cos(x); },
+      tan([x=0])           { return Math.tan(x); },
+      floor([x=0])         { return Math.floor(x); },
+      ceil([x=0])          { return Math.ceil(x); },
+      round([x=0])         { return Math.round(x); },
+      min([a=0,b=0])       { return Math.min(a,b); },
+      max([a=0,b=0])       { return Math.max(a,b); },
+      map([v,a,b,c,d])     { return b===a ? c : Math.trunc((v-a)*(d-c)/(b-a)+c); },
+      constrain([v,lo,hi]) { return Math.max(lo,Math.min(hi,v)); },
+      random([lo,hi])      { return hi==null ? Math.floor(Math.random()*lo) : lo+Math.floor(Math.random()*(hi-lo)); },
+      randomSeed()         {},
+      isnan([x])           { return +isNaN(x); },
+
+      // ── Virtual Sensors (engine/sensors/VirtualSensors.js) ─
+      // ── Gyroscope ─────────────────────────────────────────
+      /** อ่านมุม yaw (องศา) — สะสมจาก gyroZero() */
+      gyroRead()           { return sim.gyroRead(); },
+      /** รีเซ็ต gyro เป็น 0° */
+      gyroZero()           { sim.gyroZero(); },
+
+      // ── Gyro-assisted Movement (RazorRobot High-Level) ────
+      /**
+       * เดินหน้าตรง X เซนติเมตร โดยใช้ Gyro แก้ทิศ (ป้องกันเบี้ยว)
+       * @param {number} speed  0-100 (default 60)
+       * @param {number} cm     ระยะทาง cm (default 30)
+       */
+      async gyroDrive([speed=60, cm=30]) {
+        sim.gyroZero(); sim.encoderReset();
+        const KP = sim._robotConfig?.gyroDriveKP ?? 1.2;
+        const targetCm = Math.abs(+cm || 0);
+        const spd = Math.min(100, Math.abs(+speed || 60));
+        while (sim.distCm() < targetCm) {
+          const err = sim.gyroRead();
+          const corr = err * KP;
+          sim.setMotors(
+            Math.max(10, Math.min(100, spd - corr)),
+            Math.max(10, Math.min(100, spd + corr))
+          );
+          await sim.sleep(10);
+        }
+        sim.setMotors(0, 0);
+        await sim.sleep(sim._robotConfig?.gyroDriveBrakeMs ?? 80);
+      },
+
+      /**
+       * เลี้ยวแม่นยำด้วย Gyro
+       * @param {number} deg    องศา: + = ขวา, - = ซ้าย (default 90)
+       * @param {number} speed  0-100 (default 50)
+       */
+      async gyroTurn([deg=90, speed=50]) {
+        sim.gyroZero();
+        const d   = (+deg || 0) >= 0 ? 1 : -1;
+        const target = Math.abs(+deg || 90);
+        const spd = Math.min(100, Math.abs(+speed || 50));
+        const threshold = sim._robotConfig?.gyroTurnThreshold ?? 2.0;
+        const slowRatio = sim._robotConfig?.gyroTurnSlowRatio ?? 0.55;
+        while (Math.abs(sim.gyroRead()) < target - threshold) {
+          const rem = target - Math.abs(sim.gyroRead());
+          const s   = rem < 20 ? Math.max(25, spd * slowRatio) : spd;
+          sim.setMotors(d * s, -(d * s));
+          await sim.sleep(10);
+        }
+        sim.setMotors(0, 0);
+        await sim.sleep(sim._robotConfig?.gyroTurnBrakeMs ?? 120);
+      },
+
+      // ── TOF / Ultrasonic Distance Sensors ─────────────────
+      /** ระยะหน้า (cm) */
+      tofFront()           { return sim.tofFront(); },
+      /** ระยะซ้าย (cm) */
+      tofLeft()            { return sim.tofLeft();  },
+      /** ระยะขวา (cm) */
+      tofRight()           { return sim.tofRight(); },
+      /** ระยะหลัง (cm) */
+      tofBack()            { return sim.tofBack();  },
+      /** alias สำหรับ sonar sensor */
+      getDistance([angle=0])  {
+        if (!sim.raycaster) return 200;
+        return sim.raycaster.cast(sim._state.x, sim._state.y, sim._state.dir + angle*Math.PI/180).distCm;
+      },
+
+      // ── Encoder ───────────────────────────────────────────
+      /** tick ล้อซ้าย (สะสมจาก encoderReset()) */
+      encoderLeft()        { return sim.encoderLeft();  },
+      /** tick ล้อขวา */
+      encoderRight()       { return sim.encoderRight(); },
+      /** รีเซ็ต encoder */
+      encoderReset()       { sim.encoderReset(); },
+      /** ระยะทางรวม (cm) */
+      distCm()             { return sim.distCm(); },
+
+      // ── Color Sensor ──────────────────────────────────────
+      /** อ่านสีพื้น: 'white'|'black'|'start'|'finish'|'danger' */
+      colorRead()          { return sim.colorRead(); },
+
+      // เซ็นเซอร์สี TCS34725 — อ่าน 4 ช่องพร้อมกัน คืนค่า 0-1000
+      /** ความเข้มแดง (0-1000) */
+      colorR()             { return sim.colorR(); },
+      /** ความเข้มเขียว (0-1000) */
+      colorG()             { return sim.colorG(); },
+      /** ความเข้มน้ำเงิน (0-1000) */
+      colorB()             { return sim.colorB(); },
+      /** clear / ความสว่างรวม (0-1000) */
+      colorC()             { return sim.colorC(); },
+
+      // ── Language aliases (รองรับหลายภาษาในอนาคต) ──────────
+      //   Python: print() = Serial.println()
+      //   Python: input() = อ่านจาก Serial (stub)
+      //   NOTE: sleep ไม่มี alias ที่นี่ — ใช้ sleep([ms]) ของ ANT-S2 ด้านบน (ms)
+      //         เพื่อหลีกเลี่ยง conflict หน่วย ms vs วินาที
+      async print(args)     { self.onLog(fmtLog(args)); },
+      async wait([ms=0])    { await sim.sleep(Math.max(0, ms)); },
+    };
+
+    // ── เชื่อม SensorRegistry: เพิ่ม builtins จากเซ็นเซอร์ที่ลงทะเบียนไว้ ──
+    //   เซ็นเซอร์ใหม่ที่ register ผ่าน SensorRegistry จะได้ builtins อัตโนมัติ
+    //   ไม่ต้องแก้ไฟล์นี้
+    if (typeof SensorRegistry !== 'undefined') {
+      for (const typeName of SensorRegistry.list()) {
+        const desc = SensorRegistry.get(typeName);
+        if (!desc?.builtins) continue;
+        // สร้าง mock instance เพื่อดึง builtin names (จริงๆ builtins เรียก sim.xxx ตรง)
+        // ถ้า builtin ชื่อซ้ำกับที่มีอยู่แล้ว → ข้าม (ของเดิม priority สูงกว่า)
+        try {
+          const _deps = { world: sim?.world, raycaster: sim?.raycaster, sim };
+          const mockInst = desc.create?.(_deps, {}) ?? {};
+          // ส่ง deps เพื่อให้ builtins เข้าถึง sim._state / sim._simMs ได้
+          const bi = desc.builtins(mockInst, _deps);
+          for (const [name, fn] of Object.entries(bi)) {
+            if (!builtins[name]) builtins[name] = fn;
+          }
+        } catch (e) {}  // ข้ามถ้า create ล้มเหลว (เช่น ต้องการ raycaster จริง)
+      }
+    }
+
+    return builtins;
+  }
+}

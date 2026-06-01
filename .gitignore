@@ -1,0 +1,24 @@
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Electron user data
+.appdata/
+
+# Electron build output
+dist/
+out/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+*.swp
+
+# Backup zips
+*.zip
+
+# Claude AI session
+.claude/

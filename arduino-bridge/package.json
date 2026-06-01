@@ -1,0 +1,8 @@
+{
+  "name": "razorbot-arduino-bridge",
+  "version": "1.0.0",
+  "description": "Local bridge: RazorIDE ↔ arduino-cli",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=14.0.0" }
+}

@@ -1,0 +1,77 @@
+{
+  "_meta": {
+    "version": "1.0",
+    "description": "4WD Tank — หุ่น 4 ล้อขับตรง สำหรับเดินตามเส้น (IR Array 8 ตัว)"
+  },
+
+  "name": "4WD Tank",
+  "driveType": "differential",
+
+  "dimensions": {
+    "robotWidth_mm": 200,
+    "robotLength_mm": 240,
+    "wheelDiameter_mm": 65,
+    "wheelWidth_mm": 26,
+    "wheelbase_cell": 0.7,
+    "robotRadius_cell": 0.45
+  },
+
+  "motorOptions": [
+    { "label": "TT Motor Gear — 200 rpm", "rpmAt12V": 200 },
+    { "label": "JGA25 Gear — 600 rpm", "rpmAt12V": 600 }
+  ],
+
+  "batteryOptions": [
+    { "label": "7.4V (2S LiPo)", "voltage": 7.4 },
+    { "label": "12V (3S LiPo)", "voltage": 12 }
+  ],
+
+  "driverPresets": [
+    {
+      "key": "l298n",
+      "name": "L298N",
+      "icon": "🔋",
+      "linearFriction": 0.88,
+      "angularFriction": 0.60,
+      "motorDrift": 0.03,
+      "delayJitter": 0.025
+    },
+    {
+      "key": "bts7960",
+      "name": "BTS7960",
+      "icon": "⚡",
+      "linearFriction": 0.20,
+      "angularFriction": 0.30,
+      "motorDrift": 0.01,
+      "delayJitter": 0.01
+    }
+  ],
+
+  "motorWiring": "none",
+
+  "sensorSlots": [
+    { "pin": "A0", "type": "reflectance", "fwd": 0.42, "perp": -0.35, "label_key": "sensor.irArray1" },
+    { "pin": "A1", "type": "reflectance", "fwd": 0.42, "perp": -0.25, "label_key": "sensor.irArray2" },
+    { "pin": "A2", "type": "reflectance", "fwd": 0.42, "perp": -0.15, "label_key": "sensor.irArray3" },
+    { "pin": "A3", "type": "reflectance", "fwd": 0.42, "perp": -0.05, "label_key": "sensor.irArray4" },
+    { "pin": "A4", "type": "reflectance", "fwd": 0.42, "perp":  0.05, "label_key": "sensor.irArray5" },
+    { "pin": "A5", "type": "reflectance", "fwd": 0.42, "perp":  0.15, "label_key": "sensor.irArray6" },
+    { "pin": "A6", "type": "reflectance", "fwd": 0.42, "perp":  0.25, "label_key": "sensor.irArray7" },
+    { "pin": "A7", "type": "reflectance", "fwd": 0.42, "perp":  0.35, "label_key": "sensor.irArray8" }
+  ],
+
+  "builtinSensors": [
+    "gyro",
+    "encoder",
+    "tof_front",
+    "ir_array_8"
+  ],
+
+  "builtinCommands": [
+    "fd", "bk", "fd2", "bk2", "tr", "tl", "sr", "sl", "ao",
+    "motorL", "motorR",
+    "gyroRead", "gyroZero",
+    "tofFront",
+    "encoderLeft", "encoderRight", "encoderReset", "distCm"
+  ]
+}

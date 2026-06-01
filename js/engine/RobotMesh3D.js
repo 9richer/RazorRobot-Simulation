@@ -1,0 +1,227 @@
+/* ============================================================
+ *  RobotMesh3D.js  v3 — 4WD Robot with Real Launcher Assemblies
+ *
+ *  ใช้ LauncherMesh3D สำหรับ kickF/kickB mechanism จริง
+ *  Palette:
+ *    Chassis  #1e40af  deep blue anodized
+ *    PCB      #15803d  PCB green
+ *    Wheel    #111827  rubber black + grey hub
+ *    Launcher #f5f5f0  PLA white (3D printed)
+ *    Cube     orange/red/green/blue
+ * ============================================================ */
+
+class RobotMesh3D {
+
+  static build(THREE) {
+    const G = new THREE.Group();
+
+    const std = (color, rough=0.65, metal=0.15) =>
+      new THREE.MeshStandardMaterial({ color, roughness:rough, metalness:metal });
+    const emit = (color, emissive, intensity=1.0) =>
+      new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity:intensity,
+        roughness:0.4, metalness:0.1 });
+
+    const PAL = {
+      chassis  : std(0x1e40af, 0.55, 0.30),
+      chassisDk: std(0x172f7a, 0.65, 0.25),
+      pcb      : std(0x15803d, 0.80, 0.05),
+      wheel    : std(0x111827, 0.92, 0.02),
+      hub      : std(0x6b7280, 0.22, 0.78),
+      screw    : std(0x9ca3af, 0.18, 0.88),
+      motorBlk : std(0x1f2937, 0.80, 0.25),
+      ic       : std(0x0f172a, 0.75, 0.10),
+      cap      : std(0x7c3aed, 0.60, 0.05),
+      batt     : std(0x15803d, 0.75, 0.05),
+      oled     : emit(0x001433, 0x003366, 0.3),
+      inductor : emit(0xdc2626, 0x991b1b, 0.4),
+      ledG     : emit(0x4ade80, 0x16a34a, 1.2),
+      ledR     : emit(0xf87171, 0xdc2626, 0.9),
+      irLed    : emit(0xff2222, 0xcc0000, 1.0),
+      wire_r   : std(0xdc2626, 0.70),
+      wire_y   : std(0xca8a04, 0.70),
+      wire_k   : std(0x1f2937, 0.80),
+      sensorBlk: std(0x0d0d0d, 0.90, 0.05),
+    };
+
+    const add = (geo, mat, x=0,y=0,z=0, rx=0,ry=0,rz=0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x,y,z); m.rotation.set(rx,ry,rz);
+      m.castShadow = m.receiveShadow = true;
+      G.add(m); return m;
+    };
+    const BOX = (w,h,d) => new THREE.BoxGeometry(w,h,d);
+    const CYL = (rt,rb,h,s=16) => new THREE.CylinderGeometry(rt,rb,h,s);
+
+    // ════════════════════════════════════════════════════
+    //  1.  CHASSIS
+    // ════════════════════════════════════════════════════
+    add(BOX(0.60, 0.050, 0.55), PAL.chassis, 0, 0.025, 0);
+    add(BOX(0.64, 0.038, 0.060), PAL.chassis,  0, 0.044,  0.270);
+    add(BOX(0.64, 0.038, 0.060), PAL.chassis,  0, 0.044, -0.270);
+    add(BOX(0.060,0.038, 0.55), PAL.chassisDk,-0.28, 0.044, 0);
+    add(BOX(0.060,0.038, 0.55), PAL.chassisDk, 0.28, 0.044, 0);
+    for (const [cx,cz] of [[-0.28,0.27],[0.28,0.27],[-0.28,-0.27],[0.28,-0.27]]) {
+      add(BOX(0.055,0.055,0.055), PAL.chassis, cx, 0.052, cz);
+      add(CYL(0.007,0.007,0.010,8), PAL.screw, cx, 0.082, cz);
+    }
+
+    // ════════════════════════════════════════════════════
+    //  2.  MOTORS
+    // ════════════════════════════════════════════════════
+    for (const side of [-1,1]) {
+      const mx = side * 0.27;
+      for (const mz of [0.12, -0.12]) {
+        add(CYL(0.034,0.034,0.10,12), PAL.motorBlk, mx, 0.068, mz, 0,0,Math.PI/2);
+        add(CYL(0.006,0.006,0.025,8), PAL.hub, mx+side*0.055, 0.068, mz, 0,0,Math.PI/2);
+      }
+    }
+
+    // ════════════════════════════════════════════════════
+    //  3.  WHEELS — 4 ตัว
+    // ════════════════════════════════════════════════════
+    const wheelsL = [], wheelsR = [];
+
+    const buildWheel = (cx, cy, cz) => {
+      const wg = new THREE.Group();
+      wg.position.set(cx, cy, cz);
+      // Tyre torus
+      const tyreGeo = new THREE.TorusGeometry(0.080, 0.025, 10, 26);
+      const tyre = new THREE.Mesh(tyreGeo, PAL.wheel);
+      tyre.rotation.y = Math.PI/2; tyre.castShadow = true; wg.add(tyre);
+      // tread (slight outer ring)
+      const treadGeo = new THREE.TorusGeometry(0.080, 0.027, 4, 26);
+      const tread = new THREE.Mesh(treadGeo,
+        new THREE.MeshStandardMaterial({ color:0x1a2030, roughness:0.95 }));
+      tread.rotation.y = Math.PI/2; wg.add(tread);
+      // Rim
+      const rimGeo = CYL(0.062,0.062,0.036,20);
+      const rim = new THREE.Mesh(rimGeo, PAL.hub);
+      rim.rotation.z = Math.PI/2; rim.castShadow = true; wg.add(rim);
+      // Hub cap
+      const hub = new THREE.Mesh(CYL(0.017,0.017,0.040,10), PAL.screw);
+      hub.rotation.z = Math.PI/2;
+      wg.add(hub);
+      // 5 spokes
+      for (let i=0; i<5; i++) {
+        const ang = (i/5)*Math.PI*2;
+        const sp = new THREE.Mesh(BOX(0.034,0.007,0.009), PAL.hub);
+        sp.rotation.x = ang;
+        sp.position.set(0, Math.sin(ang)*0.038, Math.cos(ang)*0.038);
+        wg.add(sp);
+      }
+      G.add(wg); return wg;
+    };
+
+    wheelsL.push(buildWheel(-0.335, 0.070,  0.19));
+    wheelsL.push(buildWheel(-0.335, 0.070, -0.19));
+    wheelsR.push(buildWheel( 0.335, 0.070,  0.19));
+    wheelsR.push(buildWheel( 0.335, 0.070, -0.19));
+
+    // ════════════════════════════════════════════════════
+    //  4.  PCB
+    // ════════════════════════════════════════════════════
+    add(BOX(0.50,0.010,0.46), PAL.pcb, 0, 0.072, 0);
+    // Inductor
+    add(new THREE.TorusGeometry(0.024,0.007,8,16), PAL.inductor,
+      -0.05, 0.084, -0.04, Math.PI/2);
+    add(new THREE.TorusGeometry(0.015,0.005,6,12), PAL.inductor,
+      -0.05, 0.081, -0.04, Math.PI/2);
+    add(CYL(0.005,0.005,0.004,8), PAL.inductor, -0.05, 0.089, -0.04);
+    // ICs
+    for (const [ix,iz,w,d] of [
+      [0.08,-0.10,0.044,0.038],[0.10,0.02,0.038,0.033],
+      [-0.12,0.08,0.052,0.052],[-0.13,-0.06,0.028,0.028],
+      [0.04,0.14,0.038,0.028]])
+      add(BOX(w,0.006,d), PAL.ic, ix, 0.085, iz);
+    // Caps
+    for (const [ix,iz] of [[-0.18,0.16],[-0.06,0.18],[0.16,-0.14],[0.18,0.08],[0.02,0.18]])
+      add(CYL(0.008,0.008,0.018,8), PAL.cap, ix, 0.092, iz);
+    // Battery
+    add(BOX(0.17,0.028,0.11), PAL.batt, -0.06, 0.072, 0.01);
+    add(BOX(0.17,0.028,0.11), PAL.batt, -0.06, 0.099, 0.01);
+    // OLED
+    add(BOX(0.046,0.004,0.032), PAL.ic, 0.16, 0.081, 0.02);
+    add(BOX(0.040,0.003,0.027), PAL.oled, 0.16, 0.087, 0.02);
+    // LEDs
+    const ledG = add(CYL(0.004,0.004,0.006,8), PAL.ledG, 0.18, 0.093, -0.04);
+    const ledR = add(CYL(0.004,0.004,0.006,8), PAL.ledR, 0.20, 0.093, -0.04);
+    // Wires PCB
+    const wire = (pts, mat, r=0.0032) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(...p)));
+      G.add(new THREE.Mesh(new THREE.TubeGeometry(curve,pts.length*4,r,5), mat));
+    };
+    wire([[-0.27,0.09,0.12],[-0.18,0.12,0.05],[-0.06,0.12,0.01],[0.04,0.10,-0.01]],PAL.wire_r);
+    wire([[-0.27,0.10,0.12],[-0.16,0.13,0.06],[-0.04,0.13,0.02],[0.03,0.10,0.00]],PAL.wire_y);
+    wire([[ 0.27,0.09,0.12],[0.18,0.12,0.05],[0.08,0.12,0.01],[0.04,0.10,-0.01]],PAL.wire_r);
+    wire([[ 0.27,0.10,0.12],[0.16,0.13,0.06],[0.06,0.13,0.02],[0.03,0.10,0.00]],PAL.wire_y);
+
+    // ════════════════════════════════════════════════════
+    //  5.  IR + TOF SENSORS
+    // ════════════════════════════════════════════════════
+    add(BOX(0.24,0.020,0.018), PAL.sensorBlk, 0, 0.057, 0.270);
+    const irDots = [];
+    for (const ix of [-0.08,-0.027,0.027,0.08]) {
+      irDots.push(add(CYL(0.005,0.005,0.008,8), PAL.irLed.clone(), ix, 0.057, 0.280));
+    }
+    add(BOX(0.018,0.014,0.011), PAL.sensorBlk, 0, 0.064, 0.308);
+    add(CYL(0.003,0.003,0.004,8), PAL.oled, 0, 0.064, 0.313, Math.PI/2);
+    add(BOX(0.018,0.014,0.011), PAL.sensorBlk, 0, 0.064,-0.308);
+    add(CYL(0.003,0.003,0.004,8), PAL.oled, 0, 0.064,-0.313, Math.PI/2);
+
+    // ════════════════════════════════════════════════════
+    //  6.  LAUNCHERS — ใช้ LauncherMesh3D จริง
+    // ════════════════════════════════════════════════════
+    const launcherFront = LauncherMesh3D.build(THREE, 4);
+    const launcherBack  = LauncherMesh3D.build(THREE, 4);
+
+    // ติดตั้ง launcher หน้า
+    launcherFront.group.position.set(0, 0, 0.300);
+    launcherFront.group.rotation.y = 0;        // หันหน้า +Z
+    G.add(launcherFront.group);
+
+    // ติดตั้ง launcher หลัง (หมุน 180° รอบ Y)
+    launcherBack.group.position.set(0, 0, -0.300);
+    launcherBack.group.rotation.y = Math.PI;   // หันหลัง -Z
+    G.add(launcherBack.group);
+
+    // ════════════════════════════════════════════════════
+    //  7.  UPDATE FUNCTION
+    // ════════════════════════════════════════════════════
+    return {
+      group: G,
+      wheelsL, wheelsR,
+      statusLed: ledG,
+      irDots,
+      launcherFront, launcherBack,
+
+      update(m1, m2, running, kickFtrig, kickBtrig) {
+        // wheels spin
+        const sL = (m1/100)*0.16, sR = (m2/100)*0.16;
+        for (const w of wheelsL) w.rotation.x += sL;
+        for (const w of wheelsR) w.rotation.x += sR;
+
+        // LEDs
+        ledG.material.emissiveIntensity = running
+          ? 0.7 + 0.5*Math.sin(performance.now()/110) : 0.08;
+        for (const ir of irDots)
+          ir.material.emissiveIntensity = running
+            ? 0.8 + 0.3*Math.sin(performance.now()/70) : 0.05;
+
+        // kick triggers
+        if (kickFtrig) launcherFront.triggerKick();
+        if (kickBtrig) launcherBack.triggerKick();
+
+        // launcher animations
+        launcherFront.update();
+        launcherBack.update();
+      },
+
+      triggerKickF() { launcherFront.triggerKick(); },
+      triggerKickB() { launcherBack.triggerKick(); },
+      reset() {
+        launcherFront.reset();
+        launcherBack.reset();
+      },
+    };
+  }
+}

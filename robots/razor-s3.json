@@ -1,0 +1,95 @@
+{
+  "_meta": {
+    "version": "1.0",
+    "description": "RAZOR-S3 — หุ่นยนต์ 4 ล้อ differential drive สำหรับแข่ง Quick Box Drop"
+  },
+
+  "name": "RAZOR-S3",
+  "driveType": "differential",
+
+  "dimensions": {
+    "robotWidth_mm": 160,
+    "robotLength_mm": 200,
+    "wheelDiameter_mm": 33,
+    "wheelWidth_mm": 20,
+    "wheelbase_cell": 0.6,
+    "robotRadius_cell": 0.38
+  },
+
+  "motorOptions": [
+    { "label": "050 Gear 1:20 — 500 rpm", "rpmAt12V": 500 },
+    { "label": "050 Gear 1:20 — 1000 rpm", "rpmAt12V": 1000 }
+  ],
+
+  "batteryOptions": [
+    { "label": "7.4V (2S LiPo)", "voltage": 7.4 },
+    { "label": "12V (3S LiPo)", "voltage": 12 }
+  ],
+
+  "driverPresets": [
+    {
+      "key": "tb6612_brake",
+      "name": "TB6612FNG Brake",
+      "icon": "⚡",
+      "linearFriction": 0.15,
+      "angularFriction": 0.25,
+      "motorDrift": 0.02,
+      "delayJitter": 0.015
+    },
+    {
+      "key": "tb6612_coast",
+      "name": "TB6612FNG Coast",
+      "icon": "💨",
+      "linearFriction": 0.72,
+      "angularFriction": 0.35,
+      "motorDrift": 0.02,
+      "delayJitter": 0.02
+    },
+    {
+      "key": "l298n",
+      "name": "L298N",
+      "icon": "🔋",
+      "linearFriction": 0.88,
+      "angularFriction": 0.60,
+      "motorDrift": 0.03,
+      "delayJitter": 0.025
+    },
+    {
+      "key": "heavy",
+      "name": "Heavy Robot",
+      "icon": "🏋️",
+      "linearFriction": 0.30,
+      "angularFriction": 0.40,
+      "motorDrift": 0.015,
+      "delayJitter": 0.015
+    }
+  ],
+
+  "motorWiring": "tb6612",
+
+  "sensorSlots": [
+    { "pin": "A0", "type": "reflectance", "fwd": 0.32, "perp": -0.20, "label_key": "sensor.frontLeft" },
+    { "pin": "A1", "type": "reflectance", "fwd": 0.32, "perp": 0.20,  "label_key": "sensor.frontRight" },
+    { "pin": "A2", "type": "reflectance", "fwd": -0.32, "perp": -0.20, "label_key": "sensor.backLeft" },
+    { "pin": "A3", "type": "reflectance", "fwd": -0.32, "perp": 0.20,  "label_key": "sensor.backRight" }
+  ],
+
+  "builtinSensors": [
+    "gyro",
+    "encoder",
+    "tof_front",
+    "tof_left",
+    "tof_right",
+    "tof_back",
+    "color_tcs34725"
+  ],
+
+  "builtinCommands": [
+    "fd", "bk", "fd2", "bk2", "tr", "tl", "sr", "sl", "ao", "stop_motor",
+    "motorL", "motorR",
+    "gyroRead", "gyroZero", "gyroDrive", "gyroTurn",
+    "tofFront", "tofLeft", "tofRight", "tofBack",
+    "encoderLeft", "encoderRight", "encoderReset", "distCm",
+    "colorRead", "colorR", "colorG", "colorB", "colorC"
+  ]
+}

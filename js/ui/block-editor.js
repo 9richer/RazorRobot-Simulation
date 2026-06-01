@@ -1,0 +1,1300 @@
+/* ============================================================
+ *  block-editor.js — Visual Block Editor (Blockly)
+ *
+ *  BlockEditor.init(cmEditor) — เรียกหลัง sim+editor พร้อม
+ *  BlockEditor.open()         — เปิด Blockly workspace
+ *  BlockEditor.close()        — กลับ Code Editor
+ *  BlockEditor.generateCode() — แปลง Blocks → C++ → CodeMirror
+ *  BlockEditor.clear()        — ล้าง workspace
+ * ============================================================ */
+
+const BlockEditor = (() => {
+  let _editor      = null;   // CodeMirror instance
+  let _workspace   = null;   // Blockly workspace
+  let _gen         = null;   // custom Arduino generator
+  let _ready       = false;  // lazy-init flag
+  let _saveTimer   = null;   // debounce timer สำหรับ auto-save
+
+  const STORAGE_KEY = 'razorrobot_blockly_ws_v3';  // v3 = setup/loop มี dummy+statement
+
+  // Migration: ล้าง key เก่า
+  (() => {
+    try {
+      localStorage.removeItem('razorrobot_blockly_ws');
+      localStorage.removeItem('razorrobot_blockly_ws_v2');
+    } catch(e) {}
+  })();
+
+  // ── Auto-save to localStorage (debounced 600ms) ─────────────
+  function _saveToStorage() {
+    if (!_workspace) return;
+    try {
+      const json = Blockly.serialization.workspaces.save(_workspace);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(json));
+    } catch (e) {
+      console.warn('[BlockEditor] auto-save failed:', e);
+    }
+  }
+
+  function _schedSave() {
+    clearTimeout(_saveTimer);
+    _saveTimer = setTimeout(_saveToStorage, 600);
+  }
+
+  // ── Load from localStorage ───────────────────────────────────
+  function _loadFromStorage() {
+    if (!_workspace) return false;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const json = JSON.parse(raw);
+      const blocks = json?.blocks?.blocks ?? [];
+      if (blocks.length === 0) return false;
+      // ตรวจว่ามี rz_setup และ rz_loop ครบ
+      const hasSetup = blocks.some(b => b.type === 'rz_setup');
+      const hasLoop  = blocks.some(b => b.type === 'rz_loop');
+      if (!hasSetup || !hasLoop) {
+        // storage เก่าไม่มี setup/loop → ล้างแล้วใช้ starter
+        localStorage.removeItem(STORAGE_KEY);
+        return false;
+      }
+      Blockly.Events.disable();
+      try {
+        Blockly.serialization.workspaces.load(json, _workspace);
+      } finally {
+        Blockly.Events.enable();
+      }
+      // ensure ลบไม่ได้
+      _lockSetupLoop();
+      console.log(`[BlockEditor] restored ${blocks.length} blocks`);
+      return true;
+    } catch (e) {
+      Blockly.Events.enable();
+      console.warn('[BlockEditor] restore failed:', e);
+      localStorage.removeItem(STORAGE_KEY);
+      return false;
+    }
+  }
+
+  // ── ล็อก setup+loop ให้ลบ/แยกไม่ได้ ─────────────────────────
+  function _lockSetupLoop() {
+    if (!_workspace) return;
+    // รอให้ render เสร็จก่อน
+    setTimeout(() => {
+      _workspace.getTopBlocks(false).forEach(b => {
+        if (b.type === 'rz_setup' || b.type === 'rz_loop') {
+          b.setDeletable(false);
+          b.setMovable(true);
+          b.setShadow(false);
+        }
+      });
+    }, 50);
+  }
+
+  // ══════════════════════════════════════════════════════════
+  //  BLOCK DEFINITIONS (JSON array for Blockly.defineBlocksWithJsonArray)
+  // ══════════════════════════════════════════════════════════
+  const BLOCK_DEFS = [
+    // ── Motion ──────────────────────────────────────────────
+    { type:'robot_fd',
+      message0:'▶ เดินหน้า ความเร็ว %1',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'fd(speed)  ความเร็ว 0–100' },
+
+    { type:'robot_bk',
+      message0:'◀ ถอยหลัง ความเร็ว %1',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'bk(speed)' },
+
+    { type:'robot_sr',
+      message0:'↻ หมุนขวา ความเร็ว %1',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'sr(speed) — หมุนในที่' },
+
+    { type:'robot_sl',
+      message0:'↺ หมุนซ้าย ความเร็ว %1',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'sl(speed)' },
+
+    { type:'robot_tr',
+      message0:'↗ เลี้ยวขวา ความเร็ว %1',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'tr(speed) — ล้อซ้ายหมุน ล้อขวาหยุด' },
+
+    { type:'robot_tl',
+      message0:'↖ เลี้ยวซ้าย ความเร็ว %1',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'tl(speed) — ล้อขวาหมุน ล้อซ้ายหยุด' },
+
+    { type:'robot_fd2',
+      message0:'⟷ ขับแยกล้อ  ซ้าย %1  ขวา %2',
+      args0:[{type:'input_value',name:'LEFT',check:'Number'},
+             {type:'input_value',name:'RIGHT',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'fd2(left, right)  ค่า -100 ถึง 100' },
+
+    { type:'robot_ao',
+      message0:'⏹ หยุดมอเตอร์',
+      previousStatement:null,nextStatement:null,
+      colour:'#db2777',tooltip:'ao() — หยุดทันที' },
+
+    // ── Advanced Motion ──────────────────────────────────────
+    { type:'robot_gyro_drive',
+      message0:'→ gyroDrive  ความเร็ว %1  ระยะ %2 cm',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'},
+             {type:'input_value',name:'CM',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#7c3aed',tooltip:'gyroDrive(speed, cm) — เดินตรงแม่นยำ' },
+
+    { type:'robot_gyro_turn',
+      message0:'⟳ gyroTurn  %1 องศา  ความเร็ว %2',
+      args0:[{type:'input_value',name:'DEG',check:'Number'},
+             {type:'input_value',name:'SPEED',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#7c3aed',tooltip:'gyroTurn(deg, speed)  +ขวา / -ซ้าย' },
+
+    // ── Timing ───────────────────────────────────────────────
+    { type:'robot_delay',
+      message0:'⏱ หน่วง %1 ms',
+      args0:[{type:'input_value',name:'MS',check:'Number'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#0369a1',tooltip:'delay(ms)' },
+
+    // ── Sensors (value blocks) ───────────────────────────────
+    { type:'robot_analog_read',
+      message0:'📡 analogRead %1',
+      args0:[{type:'field_dropdown',name:'PIN',
+              options:[['A0','A0'],['A1','A1'],['A2','A2'],['A3','A3']]}],
+      output:'Number',colour:'#059669',
+      tooltip:'อ่านเซ็นเซอร์ 0–1023  (<300 = บนเส้น)' },
+
+    { type:'robot_tof_front',
+      message0:'📏 ระยะหน้า (cm)',
+      output:'Number',colour:'#059669',tooltip:'tofFront()' },
+
+    { type:'robot_tof_left',
+      message0:'📏 ระยะซ้าย (cm)',
+      output:'Number',colour:'#059669',tooltip:'tofLeft()' },
+
+    { type:'robot_tof_right',
+      message0:'📏 ระยะขวา (cm)',
+      output:'Number',colour:'#059669',tooltip:'tofRight()' },
+
+    { type:'robot_gyro_read',
+      message0:'🧭 อ่าน Gyro (°)',
+      output:'Number',colour:'#059669',tooltip:'gyroRead()' },
+
+    { type:'robot_gyro_zero',
+      message0:'🔄 รีเซ็ต Gyro',
+      previousStatement:null,nextStatement:null,
+      colour:'#059669',tooltip:'gyroZero()' },
+
+    { type:'robot_dist_cm',
+      message0:'📐 ระยะ Encoder (cm)',
+      output:'Number',colour:'#059669',tooltip:'distCm()' },
+
+    { type:'robot_encoder_reset',
+      message0:'⏮ รีเซ็ต Encoder',
+      previousStatement:null,nextStatement:null,
+      colour:'#059669',tooltip:'encoderReset()' },
+
+    // ── Serial ───────────────────────────────────────────────
+    { type:'robot_println',
+      message0:'🖨 Serial.println %1',
+      args0:[{type:'input_value',name:'VAL'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#0f766e',tooltip:'พิมพ์ค่าลง Console (ขึ้นบรรทัดใหม่)' },
+
+    { type:'robot_print',
+      message0:'🖨 Serial.print %1',
+      args0:[{type:'input_value',name:'VAL'}],
+      previousStatement:null,nextStatement:null,
+      colour:'#0f766e',tooltip:'พิมพ์ค่าลง Console (ไม่ขึ้นบรรทัด)' },
+  ];
+
+  // ══════════════════════════════════════════════════════════
+  // ── Extra sensor/utility blocks ───────────────────────────────
+  Blockly.Blocks['robot_tof_back'] = {
+    init() {
+      this.appendDummyInput().appendField('📏 tofBack  (cm)');
+      this.setOutput(true,'Number'); this.setColour('#059669');
+    }
+  };
+  Blockly.Blocks['robot_color_read'] = {
+    init() {
+      this.appendDummyInput().appendField('🎨 colorRead()');
+      this.setOutput(true,'String'); this.setColour('#0891b2');
+      this.setTooltip("คืน 'white','black','start','finish','danger'");
+    }
+  };
+  Blockly.Blocks['robot_color_is'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('🎨 สี =')
+        .appendField(new Blockly.FieldDropdown([
+          ['ขาว','white'],['ดำ','black'],['เขียว (start)','start'],
+          ['เขียวสด (finish)','finish'],['แดง (danger)','danger']
+        ]),'COLOR');
+      this.setOutput(true,'Boolean'); this.setColour('#0891b2');
+    }
+  };
+  Blockly.Blocks['robot_beep'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('🔊 beep')
+        .appendField(new Blockly.FieldNumber(1000,20,20000),'FREQ')
+        .appendField('Hz')
+        .appendField(new Blockly.FieldNumber(200,10),'DUR')
+        .appendField('ms');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#7c3aed');
+    }
+  };
+  Blockly.Blocks['robot_enc_left'] = {
+    init() {
+      this.appendDummyInput().appendField('📐 encoderLeft()');
+      this.setOutput(true,'Number'); this.setColour('#7c3aed');
+    }
+  };
+  Blockly.Blocks['robot_enc_right'] = {
+    init() {
+      this.appendDummyInput().appendField('📐 encoderRight()');
+      this.setOutput(true,'Number'); this.setColour('#7c3aed');
+    }
+  };
+  Blockly.Blocks['robot_millis'] = {
+    init() {
+      this.appendDummyInput().appendField('⏱ millis()');
+      this.setOutput(true,'Number'); this.setColour('#0369a1');
+      this.setTooltip('เวลา simulation (ms)');
+    }
+  };
+  Blockly.Blocks['robot_abs'] = {
+    init() {
+      this.appendValueInput('NUM').setCheck('Number').appendField('|x|  abs(');
+      this.appendDummyInput().appendField(')');
+      this.setInputsInline(true);
+      this.setOutput(true,'Number'); this.setColour('#1d4ed8');
+    }
+  };
+  Blockly.Blocks['robot_constrain'] = {
+    init() {
+      this.appendValueInput('VAL').setCheck('Number').appendField('constrain(');
+      this.appendValueInput('LOW').setCheck('Number').appendField(',');
+      this.appendValueInput('HIGH').setCheck('Number').appendField(',');
+      this.appendDummyInput().appendField(')');
+      this.setInputsInline(true);
+      this.setOutput(true,'Number'); this.setColour('#1d4ed8');
+    }
+  };
+  Blockly.Blocks['robot_map_val'] = {
+    init() {
+      this.appendValueInput('VAL').setCheck('Number').appendField('map(');
+      this.appendDummyInput()
+        .appendField(',')
+        .appendField(new Blockly.FieldNumber(0),'A')
+        .appendField(',')
+        .appendField(new Blockly.FieldNumber(1023),'B')
+        .appendField(',')
+        .appendField(new Blockly.FieldNumber(0),'C')
+        .appendField(',')
+        .appendField(new Blockly.FieldNumber(100),'D')
+        .appendField(')');
+      this.setInputsInline(true);
+      this.setOutput(true,'Number'); this.setColour('#1d4ed8');
+    }
+  };
+  Blockly.Blocks['robot_wait_color'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('⏳ รอจนสี =')
+        .appendField(new Blockly.FieldDropdown([
+          ['ขาว','white'],['ดำ','black'],['เขียว','start'],
+          ['เขียวสด','finish'],['แดง','danger']
+        ]),'COLOR');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#0369a1');
+    }
+  };
+
+  // ── Control / Logic extra blocks ─────────────────────────────
+
+  // forever loop
+  Blockly.Blocks['rz_forever'] = {
+    init() {
+      this.appendStatementInput('BODY').appendField('🔁 forever — วนไม่หยุด');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#4338ca');
+      this.setTooltip('while(true) — วนซ้ำไม่มีที่สิ้นสุด ใช้ break เพื่อหยุด');
+    }
+  };
+
+  // wait until <condition>
+  Blockly.Blocks['rz_wait_until'] = {
+    init() {
+      this.appendValueInput('COND').setCheck('Boolean')
+        .appendField('⏳ รอจนกว่า');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#4338ca');
+      this.setTooltip('รอ loop จนเงื่อนไขเป็น true');
+    }
+  };
+
+  // while sensor on/off line
+  Blockly.Blocks['rz_while_on_line'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('🔁 วนขณะ')
+        .appendField(new Blockly.FieldDropdown([
+          ['A0','A0'],['A1','A1'],['A2','A2'],['A3','A3']
+        ]),'PIN')
+        .appendField('อยู่บนเส้น');
+      this.appendStatementInput('BODY');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#4338ca');
+    }
+  };
+  Blockly.Blocks['rz_while_off_line'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('🔁 วนขณะ')
+        .appendField(new Blockly.FieldDropdown([
+          ['A0','A0'],['A1','A1'],['A2','A2'],['A3','A3']
+        ]),'PIN')
+        .appendField('ไม่อยู่บนเส้น');
+      this.appendStatementInput('BODY');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#4338ca');
+    }
+  };
+
+  // wait TOF < N cm
+  Blockly.Blocks['rz_wait_tof_lt'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('⏳ รอจนระยะ')
+        .appendField(new Blockly.FieldDropdown([
+          ['หน้า','tofFront()'],['ซ้าย','tofLeft()'],
+          ['ขวา','tofRight()'],['หลัง','tofBack()']
+        ]),'DIR')
+        .appendField('<')
+        .appendField(new Blockly.FieldNumber(20,1,500),'CM')
+        .appendField('cm');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#4338ca');
+    }
+  };
+  Blockly.Blocks['rz_wait_tof_gt'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('⏳ รอจนระยะ')
+        .appendField(new Blockly.FieldDropdown([
+          ['หน้า','tofFront()'],['ซ้าย','tofLeft()'],
+          ['ขวา','tofRight()'],['หลัง','tofBack()']
+        ]),'DIR')
+        .appendField('>')
+        .appendField(new Blockly.FieldNumber(20,1,500),'CM')
+        .appendField('cm');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#4338ca');
+    }
+  };
+
+  // boolean: sensor on line / off line
+  Blockly.Blocks['rz_on_line'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('📡')
+        .appendField(new Blockly.FieldDropdown([
+          ['A0','A0'],['A1','A1'],['A2','A2'],['A3','A3']
+        ]),'PIN')
+        .appendField('บนเส้น?');
+      this.setOutput(true,'Boolean'); this.setColour('#059669');
+      this.setTooltip('true เมื่อเซ็นเซอร์อยู่บนเส้นดำ (< 300)');
+    }
+  };
+  Blockly.Blocks['rz_off_line'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('📡')
+        .appendField(new Blockly.FieldDropdown([
+          ['A0','A0'],['A1','A1'],['A2','A2'],['A3','A3']
+        ]),'PIN')
+        .appendField('นอกเส้น?');
+      this.setOutput(true,'Boolean'); this.setColour('#059669');
+    }
+  };
+
+  // boolean: TOF < N / > N
+  Blockly.Blocks['rz_tof_lt'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('📏')
+        .appendField(new Blockly.FieldDropdown([
+          ['หน้า','tofFront()'],['ซ้าย','tofLeft()'],
+          ['ขวา','tofRight()'],['หลัง','tofBack()']
+        ]),'DIR')
+        .appendField('<')
+        .appendField(new Blockly.FieldNumber(20,1,500),'CM')
+        .appendField('cm');
+      this.setOutput(true,'Boolean'); this.setColour('#059669');
+    }
+  };
+  Blockly.Blocks['rz_tof_gt'] = {
+    init() {
+      this.appendDummyInput()
+        .appendField('📏')
+        .appendField(new Blockly.FieldDropdown([
+          ['หน้า','tofFront()'],['ซ้าย','tofLeft()'],
+          ['ขวา','tofRight()'],['หลัง','tofBack()']
+        ]),'DIR')
+        .appendField('>')
+        .appendField(new Blockly.FieldNumber(20,1,500),'CM')
+        .appendField('cm');
+      this.setOutput(true,'Boolean'); this.setColour('#059669');
+    }
+  };
+
+  // ── Launcher blocks ──────────────────────────────────────────
+  Blockly.Blocks['robot_kick_f'] = {
+    init() {
+      this.appendDummyInput().appendField('📦 kickF() — ปล่อยหน้า');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#dc2626'); this.setTooltip('kickF() — ปล่อยลูกบาศก์จากหน้าหุ่นยนต์');
+    }
+  };
+  Blockly.Blocks['robot_kick_b'] = {
+    init() {
+      this.appendDummyInput().appendField('📦 kickB() — ปล่อยหลัง');
+      this.setPreviousStatement(true,null); this.setNextStatement(true,null);
+      this.setColour('#dc2626'); this.setTooltip('kickB() — ปล่อยลูกบาศก์จากหลังหุ่นยนต์');
+    }
+  };
+
+  // ── helpers (ต้อง define ก่อน TOOLBOX ด้านล่าง) ─────────────
+  function _blk(type, nums, noShadow) {
+    const entry = { kind:'block', type };
+    if (nums && !noShadow) {
+      entry.inputs = {};
+      for (const [k, v] of Object.entries(nums)) {
+        entry.inputs[k] = { shadow:{ type:'math_number', fields:{ NUM:v } } };
+      }
+    }
+    return entry;
+  }
+  function _blk_shadow(type, inputs) {
+    return { kind:'block', type, inputs:Object.fromEntries(
+      Object.entries(inputs).map(([k,v]) => [k,{shadow:v}])
+    )};
+  }
+
+  //  TOOLBOX (JSON format for Blockly 10+)
+  // ══════════════════════════════════════════════════════════
+  const TOOLBOX = { kind:'categoryToolbox', contents:[
+    { kind:'category', name:'🚀 Motion', colour:'#db2777', contents:[
+        _blk('robot_fd',   {SPEED: 70}),
+        _blk('robot_bk',   {SPEED: 60}),
+        _blk('robot_sr',   {SPEED: 60}),
+        _blk('robot_sl',   {SPEED: 60}),
+        _blk('robot_tr',   {SPEED: 60}),
+        _blk('robot_tl',   {SPEED: 60}),
+        _blk('robot_fd2',  {LEFT:60, RIGHT:60}),
+        { kind:'block', type:'robot_ao' },
+    ]},
+    { kind:'category', name:'📦 Launcher', colour:'#dc2626', contents:[
+        { kind:'block', type:'robot_kick_f' },
+        { kind:'block', type:'robot_kick_b' },
+    ]},
+    { kind:'category', name:'🎯 Advanced', colour:'#7c3aed', contents:[
+        _blk('robot_gyro_drive', {SPEED:60, CM:30}),
+        _blk('robot_gyro_turn',  {DEG:90,  SPEED:50}),
+    ]},
+    { kind:'category', name:'📡 Sensors', colour:'#059669', contents:[
+        { kind:'label', text:'── IR Line ──' },
+        { kind:'block', type:'robot_analog_read' },
+        { kind:'label', text:'── TOF Distance ──' },
+        { kind:'block', type:'robot_tof_front' },
+        { kind:'block', type:'robot_tof_left' },
+        { kind:'block', type:'robot_tof_right' },
+        { kind:'block', type:'robot_tof_back' },
+        { kind:'label', text:'── Color ──' },
+        { kind:'block', type:'robot_color_read' },
+        { kind:'block', type:'robot_color_is' },
+        { kind:'label', text:'── Encoder / Dist ──' },
+        { kind:'block', type:'robot_dist_cm' },
+        { kind:'block', type:'robot_enc_left' },
+        { kind:'block', type:'robot_enc_right' },
+        { kind:'block', type:'robot_encoder_reset' },
+        { kind:'label', text:'── Gyro ──' },
+        { kind:'block', type:'robot_gyro_read' },
+        { kind:'block', type:'robot_gyro_zero' },
+    ]},
+    { kind:'category', name:'⏱ Timing', colour:'#0369a1', contents:[
+        _blk('robot_delay', {MS:500}),
+        { kind:'block', type:'robot_millis' },
+        { kind:'block', type:'robot_wait_color' },
+    ]},
+    { kind:'category', name:'🔊 Sound', colour:'#7c3aed', contents:[
+        { kind:'block', type:'robot_beep' },
+    ]},
+    { kind:'category', name:'🖨 Serial', colour:'#0f766e', contents:[
+        _blk('robot_println', null, true),
+        _blk('robot_print',   null, true),
+    ]},
+    { kind:'sep' },
+    { kind:'category', name:'🔀 Control', colour:'#4338ca', contents:[
+
+      { kind:'label', text:'── เงื่อนไข ──' },
+      { kind:'block', type:'controls_if' },
+      { kind:'block', type:'controls_if',
+        extraState:{ hasElseIf:1 } },
+      { kind:'block', type:'controls_if',
+        extraState:{ hasElse:true } },
+      { kind:'block', type:'controls_if',
+        extraState:{ hasElseIf:1, hasElse:true } },
+
+      { kind:'label', text:'── วนซ้ำ ──' },
+      { kind:'block', type:'rz_forever' },
+      { kind:'block', type:'controls_whileUntil',
+        fields:{ MODE:'WHILE' } },
+      { kind:'block', type:'controls_whileUntil',
+        fields:{ MODE:'UNTIL' } },
+      { kind:'block', type:'controls_repeat_ext',
+        inputs:{ TIMES:{shadow:{type:'math_number',fields:{NUM:5}}} }},
+      { kind:'block', type:'controls_for',
+        inputs:{ FROM:{shadow:{type:'math_number',fields:{NUM:0}}},
+                 TO:  {shadow:{type:'math_number',fields:{NUM:9}}},
+                 BY:  {shadow:{type:'math_number',fields:{NUM:1}}} }},
+
+      { kind:'label', text:'── รอเงื่อนไข ──' },
+      { kind:'block', type:'rz_wait_until' },
+      { kind:'block', type:'rz_while_on_line' },
+      { kind:'block', type:'rz_while_off_line' },
+      { kind:'block', type:'rz_wait_tof_lt' },
+      { kind:'block', type:'rz_wait_tof_gt' },
+      { kind:'block', type:'robot_wait_color' },
+
+      { kind:'label', text:'── หยุด/ข้าม ──' },
+      { kind:'block', type:'controls_flow_statements', fields:{ FLOW:'BREAK' } },
+      { kind:'block', type:'controls_flow_statements', fields:{ FLOW:'CONTINUE' } },
+    ]},
+
+    { kind:'category', name:'⚖️ Logic', colour:'#4f46e5', contents:[
+      { kind:'label', text:'── เปรียบเทียบ ──' },
+      { kind:'block', type:'logic_compare' },
+      { kind:'label', text:'── and / or / not ──' },
+      { kind:'block', type:'logic_operation', fields:{ OP:'AND' } },
+      { kind:'block', type:'logic_operation', fields:{ OP:'OR' } },
+      { kind:'block', type:'logic_negate' },
+      { kind:'label', text:'── ค่าจริง/เท็จ ──' },
+      { kind:'block', type:'logic_boolean', fields:{ BOOL:'TRUE' } },
+      { kind:'block', type:'logic_boolean', fields:{ BOOL:'FALSE' } },
+      { kind:'label', text:'── เซ็นเซอร์บนเส้น ──' },
+      { kind:'block', type:'rz_on_line' },
+      { kind:'block', type:'rz_off_line' },
+      { kind:'label', text:'── เปรียบเทียบ TOF ──' },
+      { kind:'block', type:'rz_tof_lt' },
+      { kind:'block', type:'rz_tof_gt' },
+    ]},
+
+    { kind:'category', name:'🔢 Math', colour:'#1d4ed8', contents:[
+      { kind:'block', type:'math_number' },
+      { kind:'block', type:'math_arithmetic' },
+      { kind:'block', type:'math_single' },
+      { kind:'block', type:'math_random_int',
+        inputs:{ FROM:{shadow:{type:'math_number',fields:{NUM:0}}},
+                 TO:  {shadow:{type:'math_number',fields:{NUM:100}}} }},
+      { kind:'sep' },
+      { kind:'block', type:'robot_abs' },
+      { kind:'block', type:'robot_constrain' },
+      { kind:'block', type:'robot_map_val' },
+    ]},
+
+    { kind:'category', name:'📦 Variables', colour:'#9a3412', custom:'VARIABLE' },
+    { kind:'category', name:'🔧 Functions', colour:'#374151', custom:'PROCEDURE' },
+  ]};
+
+  // ══════════════════════════════════════════════════════════
+  //  ARDUINO C++ GENERATOR
+  // ══════════════════════════════════════════════════════════
+
+  /** แปลงชื่อฟังก์ชัน/ตัวแปรให้เป็น valid C++ identifier
+   *  - แทนช่องว่างและอักขระผิดกฎด้วย _
+   *  - ถ้าเริ่มด้วยตัวเลข → เติม _ นำหน้า
+   *  - ถ้าชื่อซ้ำกับ C++ keyword → เติม fn_ นำหน้า
+   */
+  const _CPP_KEYWORDS = new Set([
+    'int','float','void','bool','boolean','char','double','long','byte',
+    'unsigned','if','else','while','for','do','return','break','continue',
+    'true','false','const','static','volatile','struct','class','new',
+    'delete','switch','case','default','inline','typedef','enum',
+    'uint8_t','uint16_t','uint32_t','int8_t','int16_t','int32_t','size_t',
+  ]);
+  function _toIdent(raw) {
+    if (!raw) return 'myFunc';
+    // แทนอักขระที่ไม่ใช่ [a-zA-Z0-9_] ด้วย _
+    let s = raw.replace(/[^a-zA-Z0-9_]/g, '_');
+    // ถ้าขึ้นต้นด้วยตัวเลข
+    if (/^\d/.test(s)) s = '_' + s;
+    // ถ้าเป็น keyword หรือว่าง
+    if (!s || _CPP_KEYWORDS.has(s)) s = 'fn_' + s;
+    return s;
+  }
+
+  function _buildGenerator() {
+    const gen = new Blockly.Generator('Arduino');
+
+    // Order constants (เหมือน JS)
+    gen.ORDER_ATOMIC         = 0;
+    gen.ORDER_FUNCTION_CALL  = 1;
+    gen.ORDER_UNARY          = 3;
+    gen.ORDER_MULTIPLICATIVE = 5;
+    gen.ORDER_ADDITIVE       = 6;
+    gen.ORDER_RELATIONAL     = 11;
+    gen.ORDER_EQUALITY       = 12;
+    gen.ORDER_LOGICAL_AND    = 13;
+    gen.ORDER_LOGICAL_OR     = 14;
+    gen.ORDER_ASSIGNMENT     = 15;
+    gen.ORDER_NONE           = 99;
+
+    gen.INDENT = '  ';
+
+    // helper: Blockly 10 คืน UUID จาก getFieldValue('VAR') → ต้องแปลงเป็นชื่อ
+    const _varName = (b, field = 'VAR') => {
+      const id = b.getFieldValue(field);
+      return b.workspace?.getVariableById(id)?.name || id;
+    };
+
+    // scrub_ — เชื่อมบรรทัดต่อเนื่อง
+    gen.scrub_ = function(block, code, opt_thisOnly) {
+      const next = block.nextConnection && block.nextConnection.targetBlock();
+      if (next && !opt_thisOnly) return code + gen.blockToCode(next);
+      return code;
+    };
+
+    // ── Robot Motion ────────────────────────────────────────
+    gen.forBlock['robot_fd'] = (b,g) =>
+      `fd(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'});\n`;
+    gen.forBlock['robot_bk'] = (b,g) =>
+      `bk(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'});\n`;
+    gen.forBlock['robot_sr'] = (b,g) =>
+      `sr(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'});\n`;
+    gen.forBlock['robot_sl'] = (b,g) =>
+      `sl(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'});\n`;
+    gen.forBlock['robot_tr'] = (b,g) =>
+      `tr(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'});\n`;
+    gen.forBlock['robot_tl'] = (b,g) =>
+      `tl(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'});\n`;
+    gen.forBlock['robot_fd2'] = (b,g) => {
+      const l = g.valueToCode(b,'LEFT', g.ORDER_NONE)||'60';
+      const r = g.valueToCode(b,'RIGHT',g.ORDER_NONE)||'60';
+      return `fd2(${l}, ${r});\n`;
+    };
+    gen.forBlock['robot_ao'] = () => 'ao();\n';
+
+    // Advanced
+    gen.forBlock['robot_gyro_drive'] = (b,g) => {
+      const s  = g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60';
+      const cm = g.valueToCode(b,'CM',   g.ORDER_NONE)||'30';
+      return `gyroDrive(${s}, ${cm});\n`;
+    };
+    gen.forBlock['robot_gyro_turn'] = (b,g) => {
+      const d = g.valueToCode(b,'DEG',  g.ORDER_NONE)||'90';
+      const s = g.valueToCode(b,'SPEED',g.ORDER_NONE)||'50';
+      return `gyroTurn(${d}, ${s});\n`;
+    };
+
+    // Timing
+    gen.forBlock['robot_delay'] = (b,g) =>
+      `delay(${g.valueToCode(b,'MS',g.ORDER_NONE)||'500'});\n`;
+
+    // Sensors
+    gen.forBlock['robot_analog_read'] = (b,g) =>
+      [`analogRead(${b.getFieldValue('PIN')||'A0'})`, g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_tof_back']    = (_b,g) => ['tofBack()',     g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_tof_right']   = (_b,g) => ['tofRight()',    g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_tr'] = (b,g) => {
+      const s = g.valueToCode(b,'SPEED',g.ORDER_NONE)||'50';
+      return `tr(${s});\n`;
+    };
+    gen.forBlock['robot_color_read']  = (_b,g) => ['colorRead()',   g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_color_is']    = (b,g)  => [`(colorRead()=="${b.getFieldValue('COLOR')}")`, g.ORDER_EQUALITY];
+    gen.forBlock['robot_beep']        = (b)    => `beep(${b.getFieldValue('FREQ')}, ${b.getFieldValue('DUR')});\n`;
+    gen.forBlock['robot_enc_left']    = (_b,g) => ['encoderLeft()',  g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_enc_right']   = (_b,g) => ['encoderRight()', g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_millis']      = (_b,g) => ['millis()',       g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_abs']         = (b,g)  => {
+      const v = g.valueToCode(b,'NUM',g.ORDER_FUNCTION_CALL)||'0';
+      return [`abs(${v})`, g.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['robot_constrain']   = (b,g)  => {
+      const v  = g.valueToCode(b,'VAL',g.ORDER_NONE)||'0';
+      const lo = g.valueToCode(b,'LOW',g.ORDER_NONE)||'0';
+      const hi = g.valueToCode(b,'HIGH',g.ORDER_NONE)||'100';
+      return [`constrain(${v},${lo},${hi})`, g.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['robot_map_val']     = (b,g)  => {
+      const v = g.valueToCode(b,'VAL',g.ORDER_NONE)||'0';
+      return [`map(${v},${b.getFieldValue('A')},${b.getFieldValue('B')},${b.getFieldValue('C')},${b.getFieldValue('D')})`, g.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['robot_wait_color']  = (b) => `while(colorRead()!="${b.getFieldValue('COLOR')}"){delay(10);}\n`;
+    // ── Control/Logic extra generators ────────────────────────
+    gen.forBlock['rz_forever'] = (b,g) => {
+      const body = g.statementToCode(b,'BODY');
+      return `while (true) {\n${body}}\n`;
+    };
+    gen.forBlock['rz_wait_until'] = (b,g) => {
+      const cond = g.valueToCode(b,'COND',g.ORDER_NONE)||'false';
+      return `while (!(${cond})) { delay(10); }\n`;
+    };
+    gen.forBlock['rz_while_on_line'] = (b,g) => {
+      const pin  = b.getFieldValue('PIN');
+      const body = g.statementToCode(b,'BODY');
+      return `while (analogRead(${pin}) < 300) {\n${body}}\n`;
+    };
+    gen.forBlock['rz_while_off_line'] = (b,g) => {
+      const pin  = b.getFieldValue('PIN');
+      const body = g.statementToCode(b,'BODY');
+      return `while (analogRead(${pin}) >= 300) {\n${body}}\n`;
+    };
+    gen.forBlock['rz_wait_tof_lt'] = (b) => {
+      const dir = b.getFieldValue('DIR');
+      const cm  = b.getFieldValue('CM');
+      return `while (${dir} >= ${cm}) { delay(10); }\n`;
+    };
+    gen.forBlock['rz_wait_tof_gt'] = (b) => {
+      const dir = b.getFieldValue('DIR');
+      const cm  = b.getFieldValue('CM');
+      return `while (${dir} <= ${cm}) { delay(10); }\n`;
+    };
+    gen.forBlock['rz_on_line']  = (b,g) =>
+      [`(analogRead(${b.getFieldValue('PIN')}) < 300)`,  g.ORDER_RELATIONAL];
+    gen.forBlock['rz_off_line'] = (b,g) =>
+      [`(analogRead(${b.getFieldValue('PIN')}) >= 300)`, g.ORDER_RELATIONAL];
+    gen.forBlock['rz_tof_lt']   = (b,g) =>
+      [`(${b.getFieldValue('DIR')} < ${b.getFieldValue('CM')})`,  g.ORDER_RELATIONAL];
+    gen.forBlock['rz_tof_gt']   = (b,g) =>
+      [`(${b.getFieldValue('DIR')} > ${b.getFieldValue('CM')})`,  g.ORDER_RELATIONAL];
+
+    // setup / loop containers
+    gen.forBlock['rz_setup'] = (b, g) => {
+      const body = g.statementToCode(b, 'BODY');
+      return `void setup() {\n${body}}\n`;
+    };
+    gen.forBlock['rz_loop'] = (b, g) => {
+      const body = g.statementToCode(b, 'BODY');
+      return `void loop() {\n${body}}\n`;
+    };
+    gen.forBlock['robot_kick_f'] = () => 'kickF();\n';
+    gen.forBlock['robot_kick_b'] = () => 'kickB();\n';
+    gen.forBlock['robot_tof_front']   = () => ['tofFront()',   gen.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_tof_left']    = (_b,g) => ['tofLeft()',    g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_gyro_read']   = () => ['gyroRead()',   gen.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_gyro_zero']   = () => 'gyroZero();\n';
+    gen.forBlock['robot_dist_cm']     = () => ['distCm()',     gen.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_encoder_reset'] = () => 'encoderReset();\n';
+
+    // Serial
+    gen.forBlock['robot_println'] = (b,g) =>
+      `Serial.println(${g.valueToCode(b,'VAL',g.ORDER_NONE)||'0'});\n`;
+    gen.forBlock['robot_print'] = (b,g) =>
+      `Serial.print(${g.valueToCode(b,'VAL',g.ORDER_NONE)||'0'});\n`;
+
+    // ── Standard Blockly blocks → Arduino C++ ──────────────
+
+    // Literals
+    gen.forBlock['math_number'] = (b) =>
+      [String(b.getFieldValue('NUM')||'0'), gen.ORDER_ATOMIC];
+    gen.forBlock['text'] = (b) =>
+      [`"${b.getFieldValue('TEXT')||''}"`, gen.ORDER_ATOMIC];
+    gen.forBlock['logic_boolean'] = (b) =>
+      [b.getFieldValue('BOOL')==='TRUE' ? 'true' : 'false', gen.ORDER_ATOMIC];
+
+    // Math
+    gen.forBlock['math_arithmetic'] = (b,g) => {
+      const opKey = b.getFieldValue('OP');
+      // POWER ใช้ pow() ไม่ใช่ operator
+      if (opKey === 'POWER') {
+        const a  = g.valueToCode(b,'A',g.ORDER_FUNCTION_CALL)||'0';
+        const aa = g.valueToCode(b,'B',g.ORDER_FUNCTION_CALL)||'0';
+        return [`pow(${a}, ${aa})`, g.ORDER_FUNCTION_CALL];
+      }
+      const OPS = {ADD:'+', MINUS:'-', MULTIPLY:'*', DIVIDE:'/'};
+      const op  = OPS[opKey] || '+';
+      const ord = (op==='+'||op==='-') ? g.ORDER_ADDITIVE : g.ORDER_MULTIPLICATIVE;
+      const a   = g.valueToCode(b,'A',ord)||'0';
+      const aa  = g.valueToCode(b,'B',ord)||'0';
+      return [`${a} ${op} ${aa}`, ord];
+    };
+    gen.forBlock['math_single'] = (b,g) => {
+      const FN = {ABS:'abs',ROOT:'sqrt',LN:'log',LOG10:'log10',
+                  EXP:'exp',POW10:'pow',ROUND:'round',
+                  ROUNDUP:'ceil',ROUNDDOWN:'floor',SIN:'sin',COS:'cos',TAN:'tan'};
+      const fn  = FN[b.getFieldValue('OP')]||'abs';
+      const arg = g.valueToCode(b,'NUM',g.ORDER_FUNCTION_CALL)||'0';
+      return [`${fn}(${arg})`, g.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['math_constrain'] = (b,g) => {
+      const v  = g.valueToCode(b,'VALUE',g.ORDER_NONE)||'0';
+      const lo = g.valueToCode(b,'LOW',  g.ORDER_NONE)||'0';
+      const hi = g.valueToCode(b,'HIGH', g.ORDER_NONE)||'100';
+      return [`constrain(${v}, ${lo}, ${hi})`, g.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['math_random_int'] = (b,g) => {
+      const lo = g.valueToCode(b,'FROM',g.ORDER_NONE)||'0';
+      const hi = g.valueToCode(b,'TO',  g.ORDER_NONE)||'100';
+      return [`random(${lo}, ${hi}+1)`, g.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['math_modulo'] = (b,g) => {
+      const a = g.valueToCode(b,'DIVIDEND',g.ORDER_MULTIPLICATIVE)||'0';
+      const m = g.valueToCode(b,'DIVISOR', g.ORDER_MULTIPLICATIVE)||'1';
+      return [`${a} % ${m}`, g.ORDER_MULTIPLICATIVE];
+    };
+
+    // Logic
+    gen.forBlock['logic_compare'] = (b,g) => {
+      const OPS = {EQ:'==',NEQ:'!=',LT:'<',LTE:'<=',GT:'>',GTE:'>='};
+      const op  = OPS[b.getFieldValue('OP')]||'==';
+      const a   = g.valueToCode(b,'A',g.ORDER_RELATIONAL)||'0';
+      const bb  = g.valueToCode(b,'B',g.ORDER_RELATIONAL)||'0';
+      return [`${a} ${op} ${bb}`, g.ORDER_RELATIONAL];
+    };
+    gen.forBlock['logic_operation'] = (b,g) => {
+      const op  = b.getFieldValue('OP')==='AND' ? '&&' : '||';
+      const ord = op==='&&' ? g.ORDER_LOGICAL_AND : g.ORDER_LOGICAL_OR;
+      const a   = g.valueToCode(b,'A',ord)||'false';
+      const bb  = g.valueToCode(b,'B',ord)||'false';
+      return [`${a} ${op} ${bb}`, ord];
+    };
+    gen.forBlock['logic_negate'] = (b,g) => {
+      const v = g.valueToCode(b,'BOOL',g.ORDER_UNARY)||'false';
+      return [`!${v}`, g.ORDER_UNARY];
+    };
+
+    // Control
+    gen.forBlock['controls_if'] = (b,g) => {
+      let code = '';
+      for (let i = 0; i <= (b.elseifCount_||0); i++) {
+        const cond = g.valueToCode(b,'IF'+i, g.ORDER_NONE)||'false';
+        const body = g.statementToCode(b,'DO'+i);
+        code += (i===0 ? 'if' : ' else if') + ` (${cond}) {\n${body}}`;
+      }
+      if (b.elseCount_) {
+        const els = g.statementToCode(b,'ELSE');
+        code += ` else {\n${els}}`;
+      }
+      return code + '\n';
+    };
+    gen.forBlock['controls_whileUntil'] = (b,g) => {
+      const until = b.getFieldValue('MODE')==='UNTIL';
+      let cond = g.valueToCode(b,'BOOL',g.ORDER_NONE)||'false';
+      if (until) cond = `!(${cond})`;
+      const body = g.statementToCode(b,'DO');
+      return `while (${cond}) {\n${body}}\n`;
+    };
+    gen.forBlock['controls_for'] = (b,g) => {
+      const v    = _varName(b)||'i';   // UUID → ชื่อ
+      const fr   = g.valueToCode(b,'FROM',g.ORDER_ASSIGNMENT)||'0';
+      const to   = g.valueToCode(b,'TO',  g.ORDER_ASSIGNMENT)||'0';
+      const by   = g.valueToCode(b,'BY',  g.ORDER_ASSIGNMENT)||'1';
+      const body = g.statementToCode(b,'DO');
+      const inc  = by === '1' ? `${v}++` : `${v} += ${by}`;
+      return `for (int ${v} = ${fr}; ${v} <= ${to}; ${inc}) {\n${body}}\n`;
+    };
+    gen.forBlock['controls_repeat_ext'] = (b,g) => {
+      const times = g.valueToCode(b,'TIMES',g.ORDER_ASSIGNMENT)||'0';
+      const body  = g.statementToCode(b,'DO');
+      return `for (int _i = 0; _i < ${times}; _i++) {\n${body}}\n`;
+    };
+    gen.forBlock['controls_flow_statements'] = (b) =>
+      b.getFieldValue('FLOW')==='BREAK' ? 'break;\n' : 'continue;\n';
+
+    // Variables  (getFieldValue('VAR') คืน UUID ใน Blockly 10 → ต้องแปลงชื่อ)
+    gen.forBlock['variables_get'] = (b) =>
+      [_varName(b)||'x', gen.ORDER_ATOMIC];
+    gen.forBlock['variables_set'] = (b,g) => {
+      const name  = _varName(b)||'x';
+      const value = g.valueToCode(b,'VALUE',g.ORDER_ASSIGNMENT)||'0';
+      return `${name} = ${value};\n`;
+    };
+
+    // Procedures (functions)
+    gen.forBlock['procedures_defnoreturn'] = (b,g) => {
+      const name   = _toIdent(b.getFieldValue('NAME'));
+      const params = (b.arguments_ || []).map(_toIdent);
+      const paramStr = params.map(p => `int ${p}`).join(', ');
+      const body   = g.statementToCode(b,'STACK');
+      g.definitions_[name] = `void ${name}(${paramStr}) {\n${body}}\n`;
+      return '';
+    };
+    gen.forBlock['procedures_callnoreturn'] = (b,g) => {
+      const name   = _toIdent(b.getFieldValue('NAME'));
+      const args   = (b.arguments_ || []).map((_,i) =>
+        g.valueToCode(b,'ARG'+i,g.ORDER_NONE)||'0'
+      ).join(', ');
+      return `${name}(${args});\n`;
+    };
+    gen.forBlock['procedures_defreturn'] = (b,g) => {
+      const name   = _toIdent(b.getFieldValue('NAME'));
+      const params = (b.arguments_ || []).map(_toIdent);
+      const paramStr = params.map(p => `int ${p}`).join(', ');
+      const body   = g.statementToCode(b,'STACK');
+      const ret    = g.valueToCode(b,'RETURN',g.ORDER_NONE)||'0';
+      g.definitions_[name] = `int ${name}(${paramStr}) {\n${body}  return ${ret};\n}\n`;
+      return '';
+    };
+    gen.forBlock['procedures_callreturn'] = (b,g) => {
+      const name = _toIdent(b.getFieldValue('NAME'));
+      const args = (b.arguments_ || []).map((_,i) =>
+        g.valueToCode(b,'ARG'+i,g.ORDER_NONE)||'0'
+      ).join(', ');
+      return [`${name}(${args})`, gen.ORDER_FUNCTION_CALL];
+    };
+    gen.forBlock['procedures_ifreturn'] = (b,g) => {
+      const cond = g.valueToCode(b,'CONDITION',g.ORDER_NONE)||'false';
+      const val  = b.hasReturnValue_
+        ? ` ${g.valueToCode(b,'VALUE',g.ORDER_NONE)||'0'}` : '';
+      return `if (${cond}) return${val};\n`;
+    };
+
+    // ── Override finish() ────────────────────────────────────────────────
+    // Blockly 10 base finish() resets definitions_ to {} without including them
+    // in the output — so user-defined functions get silently dropped.
+    // We collect them first, then let the base reset happen.
+    gen.finish = function(code) {
+      const defs = Object.values(this.definitions_ || {}).join('\n');
+      this.definitions_    = Object.create(null);
+      this.functionNames_  = Object.create(null);
+      return defs ? defs + '\n\n' + code : code;
+    };
+
+    return gen;
+  }
+
+  // ══════════════════════════════════════════════════════════
+  //  DARK THEME
+  // ══════════════════════════════════════════════════════════
+  function _buildTheme() {
+    try {
+      return Blockly.Theme.defineTheme('razorDark', {
+        base: Blockly.Themes.Classic,
+        componentStyles: {
+          workspaceBackgroundColour: '#161616',   /* IBM Gray 100 */
+          toolboxBackgroundColour:   '#1c1c1c',
+          toolboxForegroundColour:   '#a8a8a8',
+          flyoutBackgroundColour:    '#262626',   /* IBM Gray 90 */
+          flyoutForegroundColour:    '#f4f4f4',
+          flyoutOpacity:             1,
+          scrollbarColour:           '#393939',
+          scrollbarOpacity:          0.6,
+          insertionMarkerColour:     '#0f62fe',   /* IBM Blue 60 */
+          insertionMarkerOpacity:    0.6,
+          cursorColour:              '#0f62fe',
+        },
+        blockStyles: {
+          logic_blocks:    { colourPrimary:'#4589ff', colourSecondary:'#0f62fe', colourTertiary:'#002d9c' },
+          loop_blocks:     { colourPrimary:'#24a148', colourSecondary:'#198038', colourTertiary:'#0e6027' },
+          math_blocks:     { colourPrimary:'#0043ce', colourSecondary:'#0f62fe', colourTertiary:'#001d6c' },
+          text_blocks:     { colourPrimary:'#007d79', colourSecondary:'#005d5d', colourTertiary:'#004144' },
+          variable_blocks: { colourPrimary:'#a56eff', colourSecondary:'#8a3ffc', colourTertiary:'#6929c4' },
+          procedure_blocks:{ colourPrimary:'#6f6f6f', colourSecondary:'#525252', colourTertiary:'#393939' },
+        },
+        categoryStyles: {
+          logic_category:    { colour:'#4589ff' },
+          loop_category:     { colour:'#24a148' },
+          math_category:     { colour:'#0f62fe' },
+          variable_category: { colour:'#a56eff' },
+          procedure_category:{ colour:'#6f6f6f' },
+        },
+      });
+    } catch (e) {
+      return Blockly.Themes.Classic;
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  //  LAZY INIT — เรียกครั้งแรกตอนเปิด
+  // ══════════════════════════════════════════════════════════
+  // ── Starter workspace (setup + loop blocks) ──────────────────
+  const STARTER_JSON = {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: 'rz_setup',
+          id:   'block_setup',
+          x: 30, y: 30
+        },
+        {
+          type: 'rz_loop',
+          id:   'block_loop',
+          x: 30, y: 160,
+          inputs: {
+            BODY: {
+              block: {
+                type: 'robot_fd',
+                id:   'starter_fd',
+                inputs: {
+                  SPEED: { shadow: { type:'math_number', fields:{ NUM:70 } } }
+                },
+                next: {
+                  block: {
+                    type: 'robot_delay',
+                    id:   'starter_delay',
+                    inputs: {
+                      MS: { shadow: { type:'math_number', fields:{ NUM:1000 } } }
+                    },
+                    next: {
+                      block: { type:'robot_ao', id:'starter_ao' }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  };
+
+  function _lazyInit() {
+    if (_ready) return;
+    if (typeof Blockly === 'undefined') {
+      alert('Blockly ยังโหลดไม่เสร็จ — กรุณาเปิดผ่าน HTTP server ไม่ใช่ file://');
+      return;
+    }
+    _ready = true;
+
+    // ลงทะเบียน block shapes
+    Blockly.defineBlocksWithJsonArray(BLOCK_DEFS);
+
+    // ── Setup / Loop container blocks ─────────────────────────
+    // NOTE: ไม่มี previousStatement/nextStatement/setOutput
+    // → เป็น "hat block" (top-level เท่านั้น) Blockly จะ generate ได้ถูกต้อง
+    Blockly.Blocks['rz_setup'] = {
+      init() {
+        this.appendDummyInput()
+          .appendField('⚡  void setup()');
+        this.appendStatementInput('BODY')
+          .setCheck(null);
+        this.setColour('#0f62fe');
+        this.setDeletable(false);
+        this.setMovable(true);
+        this.setTooltip('รันครั้งเดียวตอนเริ่มโปรแกรม');
+        // Hat block — ไม่มี connection บนหรือล่าง = standalone top-level
+      }
+    };
+    Blockly.Blocks['rz_loop'] = {
+      init() {
+        this.appendDummyInput()
+          .appendField('🔄  void loop()');
+        this.appendStatementInput('BODY')
+          .setCheck(null);
+        this.setColour('#0f62fe');
+        this.setDeletable(false);
+        this.setMovable(true);
+        this.setTooltip('รันซ้ำตลอด');
+        // Hat block — standalone top-level
+      }
+    };
+
+    // สร้าง generator
+    _gen = _buildGenerator();
+
+    // Inject workspace
+    _workspace = Blockly.inject('blocklyDiv', {
+      toolbox:    TOOLBOX,
+      theme:      _buildTheme(),
+      scrollbars: true,
+      trashcan:   true,
+      zoom: { controls:true, wheel:true, startScale:1.0, maxScale:2, minScale:0.5 },
+      grid: { spacing:24, length:4, colour:'#1a2744', snap:true },
+    });
+
+    // ── Auto-save: ฟังทุก event ที่เปลี่ยน workspace state ─────
+    _workspace.addChangeListener((e) => {
+      if (e.isUiEvent) return;  // ข้าม scroll, zoom, click ธรรมดา
+      _schedSave();
+    });
+
+    // ── Restore: โหลด blocks จาก localStorage หรือ starter ────────
+    const hasStored = _loadFromStorage();
+    if (!hasStored) {
+      // โหลด starter workspace (setup + loop พร้อม example)
+      try {
+        Blockly.serialization.workspaces.load(STARTER_JSON, _workspace);
+        _lockSetupLoop();
+      } catch(e) {
+        console.warn('[BlockEditor] starter load error:', e);
+        // fallback: สร้าง blocks โดยตรง
+        _injectSetupLoopBlocks();
+      }
+    } else {
+      // มี stored แล้ว → ตรวจล็อคอีกรอบ (เผื่อ Blockly reset flag)
+      _lockSetupLoop();
+    }
+  }
+
+  // ── Fallback: inject setup+loop โดยตรง ──────────────────────
+  function _injectSetupLoopBlocks() {
+    if (!_workspace) return;
+    try {
+      // ใช้ JSON minimal แทน newBlock API
+      const fallback = {
+        blocks: {
+          languageVersion: 0,
+          blocks: [
+            { type:'rz_setup', id:'block_setup', x:30,  y:30 },
+            { type:'rz_loop',  id:'block_loop',  x:30, y:160 }
+          ]
+        }
+      };
+      Blockly.serialization.workspaces.load(fallback, _workspace);
+      _lockSetupLoop();
+    } catch(e) {
+      console.warn('[BlockEditor] _injectSetupLoopBlocks failed:', e);
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════
+  //  PUBLIC API
+  // ══════════════════════════════════════════════════════════
+
+  /** เรียกหลัง CodeMirror พร้อม */
+  function init(cmEditor) {
+    _editor = cmEditor;
+  }
+
+  /** เปิด block editor — ซ่อน code editor */
+  function open() {
+    document.getElementById('pane-editor-inner').style.display = 'none';
+    document.getElementById('block-editor-wrap').style.display = 'flex';
+    window._editorMode = 'blocks';  // sync state
+
+    _lazyInit();
+    if (_workspace) setTimeout(() => Blockly.svgResize(_workspace), 80);
+  }
+
+  /** ปิด block editor — กลับ code editor */
+  function close() {
+    document.getElementById('pane-editor-inner').style.display = 'flex';
+    document.getElementById('block-editor-wrap').style.display = 'none';
+    window._editorMode = 'code';  // sync state
+  }
+
+  /** แปลง blocks → C++ และใส่ใน CodeMirror */
+  function generateCode() {
+    if (!_workspace || !_gen) { close(); return; }
+
+    // เตรียม definitions_ สำหรับ procedure blocks
+    _gen.definitions_ = Object.create(null);
+
+    let bodyCode = '';
+    try {
+      bodyCode = _gen.workspaceToCode(_workspace);
+    } catch (e) {
+      console.error('[BlockEditor] generateCode error:', e);
+      bodyCode = `// Error: ${e.message}\n`;
+    }
+
+    // Variable declarations
+    const vars = _workspace.getAllVariables();
+    const varDecl = vars.length
+      ? vars.map(v => `int ${v.name} = 0;`).join('\n') + '\n'
+      : '';
+
+    // Function definitions (จาก procedures blocks)
+    const funcDefs = Object.values(_gen.definitions_ || {}).join('\n');
+
+    // setup/loop blocks generate code เองแล้ว → ไม่ต้อง wrap อีก
+    const out = [
+      '// ── Generated by Block Editor ──',
+      varDecl,
+      funcDefs,
+      bodyCode,
+    ].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n');
+
+    if (_editor) _editor.setValue(out.trim() + '\n');
+
+    // กลับ code view
+    close();
+    if (typeof actSwitch === 'function') actSwitch('code');
+  }
+
+  /** ล้าง workspace + localStorage */
+  function clear() {
+    if (_workspace && confirm('ล้าง block ทั้งหมด?')) {
+      _workspace.clear();
+      clearTimeout(_saveTimer);          // ยกเลิก pending auto-save ที่ BLOCK_DELETE trigger ไว้
+      _saveTimer = null;
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  }
+
+  /** resize เมื่อ window เปลี่ยน */
+  function resize() {
+    if (_workspace && document.getElementById('block-editor-wrap')?.style.display === 'flex') {
+      Blockly.svgResize(_workspace);
+    }
+  }
+
+  /** คืน C++ string จาก workspace (ใช้โดย compileAndRun) */
+  function getCode() {
+    if (!_workspace || !_gen) return null;
+    _gen.definitions_ = Object.create(null);
+    let generated = '';
+    try {
+      generated = _gen.workspaceToCode(_workspace);
+      console.log('[BlockEditor] generated code:\n' + generated);
+    } catch(e) {
+      console.error('[BlockEditor] getCode error:', e);
+      return null;
+    }
+    const vars = _workspace.getAllVariables();
+    const varDecl = vars.length
+      ? vars.map(v => `int ${v.name} = 0;`).join('\n') + '\n\n'
+      : '';
+    const funcDefs = Object.values(_gen.definitions_ || {}).join('\n');
+
+    // rz_setup + rz_loop generate void setup()/loop() เองแล้ว
+    // ถ้า generated ไม่มี → blocks ไม่สมบูรณ์ → ใส่ shell ว่างให้
+    const hasSetup = generated.includes('void setup()');
+    const hasLoop  = generated.includes('void loop()');
+
+    let out;
+    if (hasSetup || hasLoop) {
+      // ปกติ: ใช้ generated ตรงๆ (funcDefs ถูกรวมไว้ใน generated แล้วโดย finish())
+      out = [varDecl, funcDefs, generated].filter(Boolean).join('\n');
+    } else if (generated.trim()) {
+      // มีโค้ดแต่ไม่มี setup/loop
+      // generated อาจมีแค่ function definitions (จาก finish() prepend) → ต่อท้าย shell
+      // ไม่ wrap ด้วย loop เพราะ function defs ในรูป void f(){} ไม่สามารถอยู่ใน loop ได้
+      out = [varDecl, funcDefs, generated,
+        'void setup() {}\n',
+        'void loop() {}\n'
+      ].filter(Boolean).join('\n');
+    } else {
+      // ว่างเปล่า — ให้ shell เปล่า (ไม่ error)
+      out = (varDecl || '') + 'void setup() {}\nvoid loop() {}\n';
+    }
+    return out.replace(/\n{3,}/g,'\n\n').trim() + '\n';
+  }
+
+  /** true ถ้า block editor เป็น mode ที่ active อยู่ */
+  function isActive() {
+    // ตรวจ state variable ก่อน (เชื่อถือได้กว่า DOM)
+    if (typeof window._editorMode !== 'undefined') {
+      return window._editorMode === 'blocks';
+    }
+    // fallback: ตรวจ DOM
+    return document.getElementById('block-editor-wrap')?.style.display === 'flex';
+  }
+
+  return { init, open, close, generateCode, getCode, isActive, clear, resize, save: _saveToStorage };
+})();

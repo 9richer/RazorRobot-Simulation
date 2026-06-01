@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>คู่มือ RazorRobot Simulator</title>
+  <style>
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    :root{
+      --base:#1e1e2e;--mantle:#181825;--crust:#11111b;
+      --sur0:#313244;--sur1:#45475a;--ov0:#6c7086;
+      --text:#cdd6f4;--sub:#a6adc8;
+      --blue:#89b4fa;--green:#a6e3a1;--red:#f38ba8;
+      --yellow:#f9e2af;--mauve:#cba6f7;--peach:#fab387;
+      --sky:#89dceb;--teal:#94e2d5;--lavender:#b4befe;
+    }
+    html,body{background:var(--base);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;
+      font-size:14px;line-height:1.7;min-height:100%}
+
+    header{background:var(--mantle);border-bottom:2px solid var(--sur0);
+      padding:14px 28px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:10}
+    .logo{font-size:18px;font-weight:700;color:var(--blue)}
+    .back-btn{margin-left:auto;padding:6px 16px;border:1px solid var(--sur1);border-radius:6px;
+      background:var(--sur0);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;
+      text-decoration:none;display:inline-flex;align-items:center;gap:5px}
+    .back-btn:hover{border-color:var(--blue);color:var(--blue)}
+
+    .container{max-width:860px;margin:0 auto;padding:32px 24px 60px}
+    h1{font-size:26px;color:var(--lavender);margin-bottom:6px}
+    .subtitle{color:var(--sub);font-size:14px;margin-bottom:36px}
+
+    h2{font-size:17px;font-weight:700;color:var(--blue);margin:40px 0 14px;
+      padding-bottom:7px;border-bottom:1px solid var(--sur0)}
+    h3{font-size:13px;font-weight:700;color:var(--yellow);margin:20px 0 8px;
+      text-transform:uppercase;letter-spacing:.4px}
+
+    .card{background:var(--mantle);border:1px solid var(--sur0);border-radius:10px;
+      padding:18px 20px;margin-bottom:14px}
+
+    table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+    th{background:var(--sur0);color:var(--sub);padding:7px 12px;text-align:left;
+      font-weight:600;font-size:11px;letter-spacing:.5px;text-transform:uppercase}
+    td{padding:9px 12px;border-bottom:1px solid var(--sur0);vertical-align:top}
+    tr:last-child td{border-bottom:none}
+    tr:hover td{background:rgba(255,255,255,.025)}
+    .cmd{font-family:'Cascadia Code',Consolas,monospace;font-weight:700;color:var(--sky);font-size:13px}
+    .param{font-family:Consolas,monospace;color:var(--peach);font-size:12px}
+    .note{color:var(--sub);font-size:12.5px;line-height:1.5}
+    .ret{font-family:Consolas,monospace;color:var(--mauve);font-size:11px}
+
+    pre{background:var(--crust);border:1px solid var(--sur0);border-radius:8px;
+      padding:14px 16px;overflow-x:auto;margin:10px 0;font-size:12.5px;line-height:1.65}
+    code{font-family:'Cascadia Code','Fira Code',Consolas,monospace}
+    .kw{color:#cba6f7}.ty{color:#89b4fa}.fn{color:#89dceb}
+    .cm{color:#6c7086;font-style:italic}.nm{color:#fab387}.st{color:#a6e3a1}
+    .op{color:#f38ba8}.cn{color:#f9e2af}
+
+    .tip{display:flex;gap:10px;padding:12px 14px;border-radius:8px;
+      background:rgba(249,226,175,.08);border-left:3px solid var(--yellow);margin:12px 0}
+    .tip-icon{font-size:18px;flex-shrink:0;line-height:1.5}
+    .tip-text{font-size:13px;color:var(--sub);line-height:1.6}
+    .tip-text strong{color:var(--yellow)}
+
+    .toc{background:var(--mantle);border:1px solid var(--sur0);border-radius:10px;
+      padding:16px 20px;margin-bottom:36px}
+    .toc-title{font-size:12px;font-weight:700;color:var(--sub);text-transform:uppercase;
+      letter-spacing:.5px;margin-bottom:10px}
+    .toc-list{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+    .toc-list a{color:var(--blue);text-decoration:none;font-size:13px;
+      display:flex;align-items:center;gap:6px;padding:3px 0}
+    .toc-list a:hover{color:var(--lavender)}
+    .toc-list a::before{content:'#';color:var(--sur1);font-family:Consolas,monospace;font-size:12px}
+
+    /* turning diagram */
+    .turn-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+    @media(max-width:540px){.turn-grid{grid-template-columns:1fr}}
+    .turn-card{background:var(--crust);border:1px solid var(--sur0);border-radius:8px;padding:12px 14px}
+    .turn-card .tc-name{font-family:Consolas,monospace;font-weight:700;color:var(--sky);font-size:13px;margin-bottom:4px}
+    .turn-card .tc-sub{font-size:12px;color:var(--sub);margin-bottom:8px}
+    .robot-diagram{display:flex;gap:8px;align-items:center;justify-content:center;margin:6px 0}
+    .wheel{width:22px;height:44px;border-radius:4px;border:2px solid var(--sur1);
+      display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700}
+    .wheel.fwd {background:rgba(166,227,161,.2);border-color:var(--green);color:var(--green)}
+    .wheel.bwd {background:rgba(243,139,168,.2);border-color:var(--red);color:var(--red)}
+    .wheel.stop{background:rgba(108,112,134,.15);border-color:var(--sur1);color:var(--ov0)}
+    .robot-body{width:30px;height:50px;border-radius:6px;background:rgba(137,180,250,.15);
+      border:2px solid var(--blue);display:flex;align-items:center;justify-content:center}
+    .arrow{font-size:20px;color:var(--yellow)}
+
+    /* sensor bar */
+    .sensor-row{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}
+    .sbox{background:var(--sur0);border-radius:7px;padding:8px 12px;text-align:center;
+      font-family:Consolas,monospace;font-size:12px;flex:1;min-width:70px}
+    .sbox .sn{font-weight:700;color:var(--mauve);font-size:13px}
+    .sbox .sp{color:var(--peach);font-size:11px;margin-top:2px}
+    .sbox .sl2{color:var(--sub);font-size:10px}
+    .sbox.center{border:1px solid var(--blue)}
+    .val-row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+    .val-box{border-radius:7px;padding:10px 14px;font-size:13px;text-align:center;flex:1;min-width:110px}
+    .val-box .num{font-size:22px;font-weight:700;font-family:Consolas,monospace}
+    .val-box .lbl{font-size:11px;color:rgba(255,255,255,.55);margin-top:3px}
+    .vb-black{background:rgba(243,139,168,.12);border:1px solid var(--red)}
+    .vb-black .num{color:var(--red)}
+    .vb-white{background:rgba(166,227,161,.12);border:1px solid var(--green)}
+    .vb-white .num{color:var(--green)}
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">📋 คู่มือ RazorRobot</div>
+  <a class="back-btn" href="index.html">← กลับ Simulator</a>
+</header>
+
+<div class="container">
+  <h1>คู่มือคำสั่ง RazorRobot</h1>
+  <p class="subtitle">อ้างอิงคำสั่งทั้งหมดสำหรับ Simulator — มอเตอร์, เซ็นเซอร์, เวลา, คณิตศาสตร์</p>
+
+  <div class="toc">
+    <div class="toc-title">สารบัญ</div>
+    <ul class="toc-list">
+      <li><a href="#motor">คำสั่งมอเตอร์</a></li>
+      <li><a href="#turn">การหมุน</a></li>
+      <li><a href="#sensor">เซ็นเซอร์ & I/O</a></li>
+      <li><a href="#timing">หน่วงเวลา</a></li>
+      <li><a href="#serial">Serial / พิมพ์</a></li>
+      <li><a href="#math">ฟังก์ชัน Math</a></li>
+      <li><a href="#control">Control Flow</a></li>
+      <li><a href="#structure">โครงสร้างโปรแกรม</a></li>
+      <li><a href="#examples">ตัวอย่างโปรแกรม</a></li>
+    </ul>
+  </div>
+
+  <!-- ══ MOTOR ══════════════════════════════════════════════ -->
+  <h2 id="motor">คำสั่งมอเตอร์</h2>
+
+  <h3>เดินหน้า / ถอยหลัง / หยุด</h3>
+  <table>
+    <tr><th>คำสั่ง</th><th>พารามิเตอร์</th><th>หน้าที่</th></tr>
+    <tr>
+      <td><span class="cmd">fd(speed)</span></td>
+      <td><span class="param">int 0–100</span></td>
+      <td><span class="note">เดินหน้า สองล้อเท่ากัน</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">fd2(speedL, speedR)</span></td>
+      <td><span class="param">int -100–100 แต่ละล้อ</span></td>
+      <td><span class="note">เดินหน้า ปรับความเร็วแยกล้อซ้าย-ขวา (ค่าลบ = ล้อนั้นถอย)</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">bk(speed)</span></td>
+      <td><span class="param">int 0–100</span></td>
+      <td><span class="note">ถอยหลัง สองล้อเท่ากัน</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">bk2(speedL, speedR)</span></td>
+      <td><span class="param">int 0–100 แต่ละล้อ</span></td>
+      <td><span class="note">ถอยหลัง ปรับความเร็วแยกล้อซ้าย-ขวา</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">ao()</span></td>
+      <td><span class="param">—</span></td>
+      <td><span class="note">หยุดมอเตอร์ทั้งหมด (all off)</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">stop_motor()</span></td>
+      <td><span class="param">—</span></td>
+      <td><span class="note">หยุดมอเตอร์ทั้งหมด (เหมือน ao)</span></td>
+    </tr>
+  </table>
+
+  <h3>ล้อเดี่ยว</h3>
+  <table>
+    <tr><th>คำสั่ง</th><th>พารามิเตอร์</th><th>หน้าที่</th></tr>
+    <tr>
+      <td><span class="cmd">motorL(SpeedL)</span></td>
+      <td><span class="param">int SpeedL  (-100 ถึง 100)</span></td>
+      <td><span class="note">สั่งมอเตอร์ซ้ายโดยตรง<br><span class="ret">บวก = หน้า &nbsp;|&nbsp; ลบ = หลัง &nbsp;|&nbsp; 0 = หยุด</span></span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">motorR(SpeedR)</span></td>
+      <td><span class="param">int SpeedR  (-100 ถึง 100)</span></td>
+      <td><span class="note">สั่งมอเตอร์ขวาโดยตรง<br><span class="ret">บวก = หน้า &nbsp;|&nbsp; ลบ = หลัง &nbsp;|&nbsp; 0 = หยุด</span></span></td>
+    </tr>
+  </table>
+
+  <pre><code><span class="fn">fd</span>(<span class="nm">80</span>);           <span class="cm">// เดินหน้า 80%</span>
+<span class="fn">delay</span>(<span class="nm">1500</span>);
+
+<span class="fn">fd2</span>(<span class="nm">80</span>, <span class="nm">40</span>);      <span class="cm">// ซ้าย 80%, ขวา 40% → เลี้ยวขวาขณะหน้า</span>
+<span class="fn">delay</span>(<span class="nm">500</span>);
+
+<span class="fn">bk</span>(<span class="nm">60</span>);           <span class="cm">// ถอยหลัง 60%</span>
+<span class="fn">delay</span>(<span class="nm">800</span>);
+
+<span class="fn">ao</span>();            <span class="cm">// หยุด</span>
+<span class="fn">delay</span>(<span class="nm">300</span>);</code></pre>
+
+  <!-- ══ TURN ════════════════════════════════════════════════ -->
+  <h2 id="turn">การหมุน</h2>
+
+  <table>
+    <tr><th>คำสั่ง</th><th>พารามิเตอร์</th><th>หน้าที่</th></tr>
+    <tr>
+      <td><span class="cmd">sr(speed)</span></td>
+      <td><span class="param">int 0–100</span></td>
+      <td><span class="note">หมุนขวา — ล้อซ้ายหน้า ล้อขวาหลัง <span class="ret">(จุดหมุนกลางหุ่น)</span></span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">sl(speed)</span></td>
+      <td><span class="param">int 0–100</span></td>
+      <td><span class="note">หมุนซ้าย — ล้อขวาหน้า ล้อซ้ายหลัง <span class="ret">(จุดหมุนกลางหุ่น)</span></span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">tr(speed)</span></td>
+      <td><span class="param">int 0–100</span></td>
+      <td><span class="note">เทินขวา — ล้อซ้ายหมุนหน้า ล้อขวาหยุด <span class="ret">(จุดหมุนอยู่ล้อขวา)</span></span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">tl(speed)</span></td>
+      <td><span class="param">int 0–100</span></td>
+      <td><span class="note">เทินซ้าย — ล้อขวาหมุนหน้า ล้อซ้ายหยุด <span class="ret">(จุดหมุนอยู่ล้อซ้าย)</span></span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">Beep()</span></td>
+      <td><span class="param">—</span></td>
+      <td><span class="note">เสียงบัซเซอร์ (Buzzer)</span></td>
+    </tr>
+  </table>
+
+  <div class="turn-grid">
+    <div class="turn-card">
+      <div class="tc-name">sr(speed)</div>
+      <div class="tc-sub">หมุนขวา — จุดหมุนกลางหุ่น</div>
+      <div class="robot-diagram">
+        <div class="wheel fwd">▲</div>
+        <div class="robot-body">🤖</div>
+        <div class="wheel bwd">▼</div>
+        <div class="arrow">↻</div>
+      </div>
+      <div style="font-size:11px;color:var(--sub);text-align:center">ล้อซ้าย=+speed &nbsp; ล้อขวา=−speed</div>
+    </div>
+    <div class="turn-card">
+      <div class="tc-name">sl(speed)</div>
+      <div class="tc-sub">หมุนซ้าย — จุดหมุนกลางหุ่น</div>
+      <div class="robot-diagram">
+        <div class="wheel bwd">▼</div>
+        <div class="robot-body">🤖</div>
+        <div class="wheel fwd">▲</div>
+        <div class="arrow">↺</div>
+      </div>
+      <div style="font-size:11px;color:var(--sub);text-align:center">ล้อซ้าย=−speed &nbsp; ล้อขวา=+speed</div>
+    </div>
+    <div class="turn-card">
+      <div class="tc-name">tr(speed)</div>
+      <div class="tc-sub">เทินขวา — จุดหมุนที่ล้อขวา</div>
+      <div class="robot-diagram">
+        <div class="wheel fwd">▲</div>
+        <div class="robot-body">🤖</div>
+        <div class="wheel stop">■</div>
+        <div class="arrow">↱</div>
+      </div>
+      <div style="font-size:11px;color:var(--sub);text-align:center">ล้อซ้าย=+speed &nbsp; ล้อขวา=0</div>
+    </div>
+    <div class="turn-card">
+      <div class="tc-name">tl(speed)</div>
+      <div class="tc-sub">เทินซ้าย — จุดหมุนที่ล้อซ้าย</div>
+      <div class="robot-diagram">
+        <div class="wheel stop">■</div>
+        <div class="robot-body">🤖</div>
+        <div class="wheel fwd">▲</div>
+        <div class="arrow">↰</div>
+      </div>
+      <div style="font-size:11px;color:var(--sub);text-align:center">ล้อซ้าย=0 &nbsp; ล้อขวา=+speed</div>
+    </div>
+  </div>
+
+  <pre><code><span class="fn">sr</span>(<span class="nm">80</span>);   <span class="fn">delay</span>(<span class="nm">500</span>);   <span class="fn">ao</span>();   <span class="cm">// หมุนขวา 90°</span>
+<span class="fn">sl</span>(<span class="nm">80</span>);   <span class="fn">delay</span>(<span class="nm">500</span>);   <span class="fn">ao</span>();   <span class="cm">// หมุนซ้าย 90°</span>
+<span class="fn">tr</span>(<span class="nm">70</span>);   <span class="fn">delay</span>(<span class="nm">600</span>);   <span class="fn">ao</span>();   <span class="cm">// เทินขวา (วงกว้างกว่า)</span></code></pre>
+
+  <div class="tip">
+    <div class="tip-icon">💡</div>
+    <div class="tip-text"><strong>sr/sl</strong> — หุ่นหมุนรอบจุดกึ่งกลาง เหมาะสำหรับกลับทิศในที่แคบ<br>
+    <strong>tr/tl</strong> — วงกว้างกว่า เหมาะสำหรับเลี้ยวมุมฉาก (intersection ในสนามกริด)</div>
+  </div>
+
+  <!-- ══ SENSOR ══════════════════════════════════════════════ -->
+  <h2 id="sensor">เซ็นเซอร์ & I/O</h2>
+
+  <h3>analogRead — เซ็นเซอร์เส้น</h3>
+  <p style="color:var(--sub);font-size:13px;margin-bottom:10px">คืนค่า <strong>0–1023</strong> — ค่าต่ำ = เจอเส้นดำ, ค่าสูง = พื้นขาว</p>
+
+  <div class="sensor-row">
+    <div class="sbox"><div class="sn">A0</div><div class="sp">pin 14</div><div class="sl2">ซ้ายสุด</div></div>
+    <div class="sbox"><div class="sn">A1</div><div class="sp">pin 15</div><div class="sl2">ซ้าย</div></div>
+    <div class="sbox center"><div class="sn">A2</div><div class="sp">pin 16</div><div class="sl2">กลาง</div></div>
+    <div class="sbox"><div class="sn">A3</div><div class="sp">pin 17</div><div class="sl2">ขวา</div></div>
+    <div class="sbox"><div class="sn">A4</div><div class="sp">pin 18</div><div class="sl2">ขวาสุด</div></div>
+  </div>
+
+  <div class="val-row">
+    <div class="val-box vb-black"><div class="num">~25</div><div class="lbl">เจอเส้นดำ</div></div>
+    <div class="val-box vb-white"><div class="num">~960</div><div class="lbl">พื้นขาว (ไม่เจอ)</div></div>
+  </div>
+
+  <div class="tip">
+    <div class="tip-icon">⚠️</div>
+    <div class="tip-text">ใช้ <strong>THRESHOLD = 500</strong> เป็นเกณฑ์ — ค่าน้อยกว่า 500 = เส้น, มากกว่า = พื้น</div>
+  </div>
+
+  <pre><code><span class="op">#define</span> <span class="cn">THRESHOLD</span> <span class="nm">500</span>
+
+<span class="ty">int</span> val = <span class="fn">analogRead</span>(A2);        <span class="cm">// อ่านเซ็นเซอร์กลาง</span>
+<span class="kw">if</span> (val &lt; <span class="cn">THRESHOLD</span>) {
+  <span class="cm">// เจอเส้นดำ</span>
+} <span class="kw">else</span> {
+  <span class="cm">// พื้นขาว ไม่เจอเส้น</span>
+}</code></pre>
+
+  <h3 style="margin-top:22px">digitalRead — ปุ่ม / สวิตช์</h3>
+  <table>
+    <tr><th>คำสั่ง</th><th>Pins ที่ใช้ได้</th><th>ค่าที่คืน</th></tr>
+    <tr>
+      <td><span class="cmd">analogRead(pin)</span></td>
+      <td><span class="param">A0–A7 &nbsp; (หรือ 14–21)</span></td>
+      <td><span class="note">int 0–1023</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">digitalRead(pin)</span></td>
+      <td><span class="param">0–13 &nbsp; A0–A7 &nbsp; (หรือ 14–21)</span></td>
+      <td><span class="note">0 หรือ 1 (LOW / HIGH)</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">analogWrite(pin, val)</span></td>
+      <td><span class="param">pin PWM,  val 0–255</span></td>
+      <td><span class="note">ส่ง PWM ออก</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">digitalWrite(pin, val)</span></td>
+      <td><span class="param">0–13, val = HIGH/LOW</span></td>
+      <td><span class="note">ส่งดิจิทัลออก</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">pinMode(pin, mode)</span></td>
+      <td><span class="param">mode = INPUT / OUTPUT</span></td>
+      <td><span class="note">ตั้งโหมดขา</span></td>
+    </tr>
+  </table>
+
+  <!-- ══ TIMING ═════════════════════════════════════════════ -->
+  <h2 id="timing">หน่วงเวลา</h2>
+
+  <table>
+    <tr><th>คำสั่ง</th><th>พารามิเตอร์</th><th>หน้าที่</th></tr>
+    <tr>
+      <td><span class="cmd">delay(ms)</span></td>
+      <td><span class="param">int ms</span></td>
+      <td><span class="note">หยุดรอ n มิลลิวินาที &nbsp;<span class="ret">1000 ms = 1 วินาที</span></span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">millis()</span></td>
+      <td><span class="param">—</span></td>
+      <td><span class="note">เวลาที่ผ่านมานับแต่เริ่ม (ms) — ใช้จับเวลาโดยไม่ block</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">micros()</span></td>
+      <td><span class="param">—</span></td>
+      <td><span class="note">เวลาที่ผ่านมา (microseconds)</span></td>
+    </tr>
+  </table>
+
+  <pre><code><span class="fn">fd</span>(<span class="nm">80</span>);
+<span class="fn">delay</span>(<span class="nm">2000</span>);   <span class="cm">// วิ่งหน้า 2 วินาที</span>
+<span class="fn">ao</span>();
+
+<span class="cm">// ── จับเวลาแบบ non-blocking ──</span>
+<span class="ty">long</span> t = <span class="fn">millis</span>();
+<span class="kw">while</span> (<span class="fn">millis</span>() - t &lt; <span class="nm">3000</span>) {
+  <span class="cm">// ทำต่อเนื่อง 3 วินาที</span>
+  <span class="fn">fd</span>(<span class="nm">70</span>);
+  <span class="fn">delay</span>(<span class="nm">20</span>);
+}
+<span class="fn">ao</span>();</code></pre>
+
+  <!-- ══ SERIAL ═══════════════════════════════════════════════ -->
+  <h2 id="serial">Serial / พิมพ์</h2>
+
+  <table>
+    <tr><th>คำสั่ง</th><th>หน้าที่</th></tr>
+    <tr>
+      <td><span class="cmd">Serial.println(val)</span></td>
+      <td><span class="note">พิมพ์ข้อความหรือตัวเลข พร้อมขึ้นบรรทัดใหม่</span></td>
+    </tr>
+    <tr>
+      <td><span class="cmd">Serial.print(val)</span></td>
+      <td><span class="note">พิมพ์ต่อเนื่องไม่ขึ้นบรรทัดใหม่</span></td>
+    </tr>
+  </table>
+
+  <pre><code><span class="fn">Serial</span>.<span class="fn">println</span>(<span class="st">"สวัสดี!"</span>);
+<span class="fn">Serial</span>.<span class="fn">print</span>(<span class="st">"ค่า: "</span>);  <span class="fn">Serial</span>.<span class="fn">println</span>(sensorVal);
+<span class="fn">Serial</span>.<span class="fn">println</span>(<span class="nm">3.14</span>);  <span class="cm">// พิมพ์ตัวเลขได้ด้วย</span></code></pre>
+
+  <!-- ══ MATH ════════════════════════════════════════════════ -->
+  <h2 id="math">ฟังก์ชัน Math</h2>
+
+  <table>
+    <tr><th>คำสั่ง</th><th>ความหมาย</th><th>ตัวอย่าง</th></tr>
+    <tr><td><span class="cmd">abs(x)</span></td><td><span class="note">ค่าสัมบูรณ์ |x|</span></td><td><span class="ret">abs(-50) → 50</span></td></tr>
+    <tr><td><span class="cmd">constrain(v, lo, hi)</span></td><td><span class="note">จำกัดค่าไม่ให้เกินขอบเขต</span></td><td><span class="ret">constrain(300,0,255) → 255</span></td></tr>
+    <tr><td><span class="cmd">map(v, a, b, c, d)</span></td><td><span class="note">แปลงช่วงค่า a-b → c-d</span></td><td><span class="ret">map(512,0,1023,0,100) → 50</span></td></tr>
+    <tr><td><span class="cmd">min(a, b)</span></td><td><span class="note">ค่าน้อยสุดจากสอง</span></td><td><span class="ret">min(30,50) → 30</span></td></tr>
+    <tr><td><span class="cmd">max(a, b)</span></td><td><span class="note">ค่ามากสุดจากสอง</span></td><td><span class="ret">max(30,50) → 50</span></td></tr>
+    <tr><td><span class="cmd">sqrt(x)</span></td><td><span class="note">รากที่สอง</span></td><td><span class="ret">sqrt(9) → 3</span></td></tr>
+    <tr><td><span class="cmd">pow(x, y)</span></td><td><span class="note">x ยกกำลัง y</span></td><td><span class="ret">pow(2,8) → 256</span></td></tr>
+    <tr><td><span class="cmd">random(lo, hi)</span></td><td><span class="note">สุ่มในช่วง lo–hi-1</span></td><td><span class="ret">random(0,10) → 0..9</span></td></tr>
+    <tr><td><span class="cmd">sin(rad) / cos(rad)</span></td><td><span class="note">ตรีโกณ (หน่วยเรเดียน)</span></td><td><span class="ret">sin(PI/2) → 1.0</span></td></tr>
+  </table>
+
+  <pre><code><span class="cm">// ค่าคงที่ Math</span>
+<span class="cn">PI</span>       <span class="cm">// 3.14159…</span>
+<span class="cn">TWO_PI</span>   <span class="cm">// 6.28318…</span>
+<span class="cn">HALF_PI</span>  <span class="cm">// 1.57079…</span></code></pre>
+
+  <!-- ══ CONTROL ════════════════════════════════════════════ -->
+  <h2 id="control">Control Flow</h2>
+
+  <pre><code><span class="cm">// ─── if / else if / else ─────────────────────────</span>
+<span class="kw">if</span> (x > <span class="nm">100</span>) {
+  <span class="fn">fd</span>(<span class="nm">80</span>);
+} <span class="kw">else if</span> (x > <span class="nm">50</span>) {
+  <span class="fn">fd</span>(<span class="nm">40</span>);
+} <span class="kw">else</span> {
+  <span class="fn">ao</span>();
+}
+
+<span class="cm">// ─── for loop ────────────────────────────────────</span>
+<span class="kw">for</span> (<span class="ty">int</span> i = <span class="nm">0</span>; i &lt; <span class="nm">5</span>; i++) {
+  <span class="fn">Beep</span>();  <span class="fn">delay</span>(<span class="nm">200</span>);
+}
+
+<span class="cm">// ─── while loop ──────────────────────────────────</span>
+<span class="kw">while</span> (<span class="fn">analogRead</span>(A2) > <span class="nm">500</span>) {
+  <span class="fn">fd</span>(<span class="nm">60</span>);
+  <span class="fn">delay</span>(<span class="nm">20</span>);
+}
+<span class="fn">ao</span>();
+
+<span class="cm">// ─── break / continue ────────────────────────────</span>
+<span class="kw">for</span> (<span class="ty">int</span> i = <span class="nm">0</span>; i &lt; <span class="nm">100</span>; i++) {
+  <span class="kw">if</span> (i == <span class="nm">50</span>) <span class="kw">break</span>;
+}</code></pre>
+
+  <!-- ══ STRUCTURE ══════════════════════════════════════════ -->
+  <h2 id="structure">โครงสร้างโปรแกรม</h2>
+
+  <div class="card" style="border-color:var(--blue);background:rgba(137,180,250,.05)">
+    <p style="color:var(--sub);margin-bottom:10px">ทุกโปรแกรมต้องมี <code style="color:var(--sky)">setup()</code> และ <code style="color:var(--sky)">loop()</code></p>
+    <pre style="margin:0"><code><span class="kw">void</span> <span class="fn">setup</span>() {
+  <span class="cm">// รันครั้งเดียวตอนเริ่ม — ใส่การตั้งค่าที่นี่</span>
+  <span class="fn">Serial</span>.<span class="fn">println</span>(<span class="st">"เริ่มแล้ว!"</span>);
+}
+
+<span class="kw">void</span> <span class="fn">loop</span>() {
+  <span class="cm">// รันซ้ำๆ ไม่หยุด — ใส่ logic หลักที่นี่</span>
+}</code></pre>
+  </div>
+
+  <!-- ══ EXAMPLES ═══════════════════════════════════════════ -->
+  <h2 id="examples">ตัวอย่างโปรแกรม</h2>
+
+  <h3>1. เดินหน้า-ถอยหลัง-หมุน</h3>
+  <div class="card">
+    <pre style="margin:0"><code><span class="kw">void</span> <span class="fn">setup</span>() {
+  <span class="fn">Serial</span>.<span class="fn">println</span>(<span class="st">"พร้อมแล้ว!"</span>);
+}
+
+<span class="kw">void</span> <span class="fn">loop</span>() {
+  <span class="fn">fd</span>(<span class="nm">80</span>);          <span class="cm">// เดินหน้า</span>
+  <span class="fn">delay</span>(<span class="nm">1500</span>);
+
+  <span class="fn">ao</span>();  <span class="fn">delay</span>(<span class="nm">200</span>);
+
+  <span class="fn">sr</span>(<span class="nm">80</span>);          <span class="cm">// หมุนขวา 90°</span>
+  <span class="fn">delay</span>(<span class="nm">450</span>);
+
+  <span class="fn">ao</span>();  <span class="fn">delay</span>(<span class="nm">200</span>);
+}</code></pre>
+  </div>
+
+  <h3>2. Line Following 3 เซ็นเซอร์</h3>
+  <div class="card">
+    <pre style="margin:0"><code><span class="op">#define</span> <span class="cn">SEN_L</span>      A0
+<span class="op">#define</span> <span class="cn">SEN_C</span>      A2
+<span class="op">#define</span> <span class="cn">SEN_R</span>      A4
+<span class="op">#define</span> <span class="cn">THRESHOLD</span>  <span class="nm">500</span>
+
+<span class="kw">void</span> <span class="fn">setup</span>() {
+  <span class="fn">Serial</span>.<span class="fn">println</span>(<span class="st">"Line Follower เริ่ม!"</span>);
+}
+
+<span class="kw">void</span> <span class="fn">loop</span>() {
+  <span class="ty">int</span> L = <span class="fn">analogRead</span>(<span class="cn">SEN_L</span>);
+  <span class="ty">int</span> C = <span class="fn">analogRead</span>(<span class="cn">SEN_C</span>);
+  <span class="ty">int</span> R = <span class="fn">analogRead</span>(<span class="cn">SEN_R</span>);
+
+  <span class="kw">if</span>      (C &lt; <span class="cn">THRESHOLD</span>) <span class="fn">fd</span>(<span class="nm">70</span>);
+  <span class="kw">else if</span> (L &lt; <span class="cn">THRESHOLD</span>) <span class="fn">fd2</span>(<span class="nm">70</span>, <span class="nm">35</span>);   <span class="cm">// เลี้ยวซ้าย</span>
+  <span class="kw">else if</span> (R &lt; <span class="cn">THRESHOLD</span>) <span class="fn">fd2</span>(<span class="nm">35</span>, <span class="nm">70</span>);   <span class="cm">// เลี้ยวขวา</span>
+  <span class="kw">else</span>                     <span class="fn">ao</span>();
+
+  <span class="fn">delay</span>(<span class="nm">20</span>);
+}</code></pre>
+  </div>
+
+  <h3>3. PID Line Following 5 เซ็นเซอร์</h3>
+  <div class="card">
+    <pre style="margin:0"><code><span class="op">#define</span> <span class="cn">THRESHOLD</span> <span class="nm">500</span>
+
+<span class="ty">float</span> Kp = <span class="nm">10.0</span>, Ki = <span class="nm">0.0</span>, Kd = <span class="nm">3.0</span>;
+<span class="ty">int</span>   baseSpeed = <span class="nm">80</span>;
+<span class="ty">float</span> lastError = <span class="nm">0</span>, integral = <span class="nm">0</span>;
+
+<span class="kw">void</span> <span class="fn">loop</span>() {
+  <span class="ty">int</span> s0=<span class="fn">analogRead</span>(A0), s1=<span class="fn">analogRead</span>(A1), s2=<span class="fn">analogRead</span>(A2);
+  <span class="ty">int</span> s3=<span class="fn">analogRead</span>(A3), s4=<span class="fn">analogRead</span>(A4);
+
+  <span class="ty">float</span> sum=<span class="nm">0</span>; <span class="ty">int</span> cnt=<span class="nm">0</span>;
+  <span class="kw">if</span> (s0&lt;<span class="cn">THRESHOLD</span>){ sum+=-<span class="nm">2</span>; cnt++; }
+  <span class="kw">if</span> (s1&lt;<span class="cn">THRESHOLD</span>){ sum+=-<span class="nm">1</span>; cnt++; }
+  <span class="kw">if</span> (s2&lt;<span class="cn">THRESHOLD</span>){ sum+= <span class="nm">0</span>; cnt++; }
+  <span class="kw">if</span> (s3&lt;<span class="cn">THRESHOLD</span>){ sum+=+<span class="nm">1</span>; cnt++; }
+  <span class="kw">if</span> (s4&lt;<span class="cn">THRESHOLD</span>){ sum+=+<span class="nm">2</span>; cnt++; }
+
+  <span class="kw">if</span> (cnt==<span class="nm">0</span>){ <span class="fn">ao</span>(); <span class="kw">return</span>; }
+
+  <span class="ty">float</span> error = sum / cnt;
+  integral  += error;
+  <span class="ty">float</span> corr  = Kp*error + Ki*integral + Kd*(error-lastError);
+  lastError   = error;
+
+  <span class="fn">fd2</span>(baseSpeed - (<span class="ty">int</span>)corr,
+      baseSpeed + (<span class="ty">int</span>)corr);
+  <span class="fn">delay</span>(<span class="nm">10</span>);
+}</code></pre>
+  </div>
+
+</div>
+</body>
+</html>
