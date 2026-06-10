@@ -25,6 +25,7 @@ function createWindow() {
     minHeight:600,
     title:    'RazorRobot Simulator',
     icon:     path.join(__dirname, 'assets', 'icon.png'),
+    backgroundColor: '#000814',  // พื้นหลังเข้มตอนโหลด/สลับ splash→app (กันจอขาวแวบ)
 
     webPreferences: {
       nodeIntegration:  false,   // ความปลอดภัย
@@ -36,10 +37,13 @@ function createWindow() {
     show: false,                 // รอ ready-to-show ก่อน show เพื่อไม่กระพริบ
   });
 
-  // โหลด index.html จาก local filesystem
-  mainWindow.loadFile('index.html');
+  // โหลดหน้า splash ก่อน → แล้วสลับเป็น index.html (สไตล์เดียวกับ RAZOR IDE)
+  mainWindow.loadFile('splash.html');
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadFile('index.html');
+  }, 2800);
 
-  // แสดง window เมื่อพร้อมแล้ว — maximize เต็มจอทันที
+  // แสดง window เมื่อ splash พร้อม — maximize เต็มจอทันที
   mainWindow.once('ready-to-show', () => {
     mainWindow.maximize();
     mainWindow.show();

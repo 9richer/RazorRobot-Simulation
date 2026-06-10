@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "description": "RazorRobot Simulator — Arduino Robot IDE & 3D Simulation",
   "main": "electron-main.js",
-  "author": "RazorRobot Team",
+  "author": {
+    "name": "RazorRobot Team",
+    "email": "team@razorrobot.app"
+  },
+  "homepage": "https://razorrobot.app",
   "license": "MIT",
   "private": true,
   "scripts": {
+    "test": "node test/realism-model.test.js",
     "start": "electron .",
     "build:win": "electron-builder --win",
     "build:linux": "electron-builder --linux",
@@ -26,6 +31,7 @@
     },
     "files": [
       "index.html",
+      "splash.html",
       "style.css",
       "electron-main.js",
       "js/**/*",

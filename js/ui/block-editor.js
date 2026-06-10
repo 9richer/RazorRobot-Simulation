@@ -17,6 +17,20 @@ const BlockEditor = (() => {
 
   const STORAGE_KEY = 'razorrobot_blockly_ws_v3';  // v3 = setup/loop มี dummy+statement
 
+  // ── Variable type registry ─────────────────────────────────────
+  const _varTypes = new Map();  // rawName → type string
+  const _VAR_TYPES = [
+    { v:'int',    label:'int',    desc:'จำนวนเต็ม'      },
+    { v:'float',  label:'float',  desc:'ทศนิยม'         },
+    { v:'bool',   label:'bool',   desc:'true / false'  },
+    { v:'String', label:'String', desc:'ข้อความ'        },
+    { v:'long',   label:'long',   desc:'จำนวนเต็มใหญ่' },
+    { v:'byte',   label:'byte',   desc:'0 – 255'       },
+  ];
+  const _VAR_INIT = {
+    int:'0', float:'0.0', bool:'false', String:'""', long:'0', byte:'0',
+  };
+
   // Migration: ล้าง key เก่า
   (() => {
     try {
@@ -25,11 +39,73 @@ const BlockEditor = (() => {
     } catch(e) {}
   })();
 
+  // ── Custom dialog: สร้าง/เปลี่ยนชื่อตัวแปร + เลือกชนิด ─────────
+  function _showVarDialog(message, defaultValue, callback) {
+    const oldName    = defaultValue || '';
+    const existType  = _varTypes.get(oldName) || 'int';
+
+    const overlay = document.createElement('div');
+    overlay.style.cssText =
+      'position:fixed;inset:0;background:rgba(0,0,0,.65);' +
+      'display:flex;align-items:center;justify-content:center;z-index:99999;font-family:sans-serif';
+
+    const box = document.createElement('div');
+    box.style.cssText =
+      'background:#1c1c1c;border:1px solid #393939;border-radius:8px;' +
+      'padding:20px 24px;min-width:310px;color:#f4f4f4;box-shadow:0 8px 32px rgba(0,0,0,.6)';
+
+    box.innerHTML =
+      `<div style="font-size:13px;color:#a8a8a8;margin-bottom:10px">${message}</div>` +
+      `<input id="_vd_name" type="text" value="${oldName}"` +
+      ` placeholder="ชื่อตัวแปร"` +
+      ` style="width:100%;box-sizing:border-box;background:#262626;border:1px solid #525252;` +
+      `color:#f4f4f4;padding:8px 10px;border-radius:4px;font-size:14px;margin-bottom:10px;outline:none">` +
+      `<select id="_vd_type"` +
+      ` style="width:100%;background:#262626;border:1px solid #525252;color:#f4f4f4;` +
+      `padding:8px 10px;border-radius:4px;font-size:13px;margin-bottom:16px;outline:none">` +
+      _VAR_TYPES.map(t =>
+        `<option value="${t.v}"${t.v===existType?' selected':''}>${t.label} — ${t.desc}</option>`
+      ).join('') +
+      `</select>` +
+      `<div style="display:flex;justify-content:flex-end;gap:8px">` +
+      `<button id="_vd_cancel" style="padding:7px 18px;background:#393939;border:none;` +
+      `color:#f4f4f4;border-radius:4px;cursor:pointer;font-size:13px">ยกเลิก</button>` +
+      `<button id="_vd_ok" style="padding:7px 18px;background:#0f62fe;border:none;` +
+      `color:#fff;border-radius:4px;cursor:pointer;font-size:13px">ตกลง</button>` +
+      `</div>`;
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    const nameInput  = box.querySelector('#_vd_name');
+    const typeSelect = box.querySelector('#_vd_type');
+    nameInput.focus();
+    nameInput.select();
+
+    const confirm = () => {
+      const name = nameInput.value.trim();
+      const type = typeSelect.value;
+      document.body.removeChild(overlay);
+      if (name) {
+        if (oldName && oldName !== name) _varTypes.delete(oldName);
+        _varTypes.set(name, type);
+      }
+      callback(name || null);
+    };
+    const cancel = () => { document.body.removeChild(overlay); callback(null); };
+
+    box.querySelector('#_vd_ok').onclick     = confirm;
+    box.querySelector('#_vd_cancel').onclick = cancel;
+    nameInput.onkeydown = e => { if (e.key==='Enter') confirm(); if (e.key==='Escape') cancel(); };
+    overlay.onclick = e => { if (e.target===overlay) cancel(); };
+  }
+
   // ── Auto-save to localStorage (debounced 600ms) ─────────────
   function _saveToStorage() {
     if (!_workspace) return;
     try {
       const json = Blockly.serialization.workspaces.save(_workspace);
+      json._varTypes = Object.fromEntries(_varTypes);   // บันทึก type ไปพร้อมกัน
       localStorage.setItem(STORAGE_KEY, JSON.stringify(json));
     } catch (e) {
       console.warn('[BlockEditor] auto-save failed:', e);
@@ -63,6 +139,11 @@ const BlockEditor = (() => {
         Blockly.serialization.workspaces.load(json, _workspace);
       } finally {
         Blockly.Events.enable();
+      }
+      // Restore variable types
+      if (json._varTypes && typeof json._varTypes === 'object') {
+        _varTypes.clear();
+        for (const [k, v] of Object.entries(json._varTypes)) _varTypes.set(k, v);
       }
       // ensure ลบไม่ได้
       _lockSetupLoop();
@@ -158,6 +239,144 @@ const BlockEditor = (() => {
              {type:'input_value',name:'SPEED',check:'Number'}],
       previousStatement:null,nextStatement:null,
       colour:'#7c3aed',tooltip:'gyroTurn(deg, speed)  +ขวา / -ซ้าย' },
+
+    // ── RAZORS3 MOVE blocks ──────────────────────────────────────
+    //  เดินหน้า/ถอยหลัง + PID lock ทิศ (พอร์ตจากบอร์ดจริง razor_s4 → MOVE)
+    //  ความเร็วต้น = ออกตัวที่ความเร็วนี้  | เร่ง = เวลาเร่งจนถึง speed (ms)
+    //  ชะลอ = เวลาชะลอก่อนหยุด (ms)         | เร่ง=ชะลอ=0 → ความเร็วคงที่
+    //  แบบแรก: ทิศจาก dropdown (↑↓←→ ↗↘↙↖) ยึดตอนวางหุ่นยนต์
+    { type:'razors3_move_dir',
+      message0:'🚀 MOVE %1 ทิศ %2 ความเร็วต้น %3 speed %4 time %5 ms ' +
+               'KP %6 KI %7 KD %8 เร่ง %9 ms ชะลอ %10 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR',
+          options:[['เดินหน้า','1'],['ถอยหลัง','-1']] },
+        { type:'field_dropdown', name:'ANGLE',
+          options:[
+            ['↑','0'],['→','90'],['↓','180'],['←','270'],
+            ['↗','45'],['↘','135'],['↙','225'],['↖','315'],
+          ]
+        },
+        { type:'input_value', name:'STARTSPD', check:'Number' },
+        { type:'input_value', name:'SPD',      check:'Number' },
+        { type:'input_value', name:'TIME',     check:'Number' },
+        { type:'input_value', name:'KP',       check:'Number' },
+        { type:'input_value', name:'KI',       check:'Number' },
+        { type:'input_value', name:'KD',       check:'Number' },
+        { type:'input_value', name:'RAMPUP',   check:'Number' },
+        { type:'input_value', name:'RAMPDOWN', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#d97706',
+      tooltip:'เดิน + PID lock ทิศ (dropdown) — gyro auto-zero เมื่อกด Run ' +
+              'ความเร็วต้น/เร่ง/ชะลอ = soft start–stop (พอร์ตจาก MOVE)' },
+
+    // แบบ lv': ทิศเป็นค่าตัวเลขพิมพ์/เสียบได้ ยึดตอนวางหุ่นยนต์
+    { type:'razors3_move_val',
+      message0:'🚀 MOVE %1 ทิศ %2 ° ความเร็วต้น %3 speed %4 time %5 ms ' +
+               'KP %6 KI %7 KD %8 เร่ง %9 ms ชะลอ %10 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR',
+          options:[['เดินหน้า','1'],['ถอยหลัง','-1']] },
+        { type:'input_value', name:'ANGLE',    check:'Number' },
+        { type:'input_value', name:'STARTSPD', check:'Number' },
+        { type:'input_value', name:'SPD',      check:'Number' },
+        { type:'input_value', name:'TIME',     check:'Number' },
+        { type:'input_value', name:'KP',       check:'Number' },
+        { type:'input_value', name:'KI',       check:'Number' },
+        { type:'input_value', name:'KD',       check:'Number' },
+        { type:'input_value', name:'RAMPUP',   check:'Number' },
+        { type:'input_value', name:'RAMPDOWN', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#d97706',
+      tooltip:'เดิน + PID lock ทิศ (ค่าองศา) — gyro auto-zero เมื่อกด Run ' +
+              'ความเร็วต้น/เร่ง/ชะลอ = soft start–stop (พอร์ตจาก MOVE)' },
+
+    // ── RAZORS3 ดิฟ (Differential pivot) blocks ─────────────────
+    //  พอร์ตจากบอร์ดจริง razor_s4 → TurnF_S / TurnB_S
+    //  ไม่มี PID: ความเร็วชะลอตามมุมที่เหลือ (ratio = เหลือ/เริ่มต้น)
+    //  ล้อนำดัน = speed, ล้อใน "แตะ" ±10 → pivot หน้า(F)/หลัง(B)
+    //  แบบแรก: ทิศจาก dropdown (↑↓←→ ↗↘↙↖)
+    { type:'razors3_diff_dir',
+      message0:'↩↪ ดิฟ %1 ทิศ %2 เร็วสุด %3 ช้าสุด %4 หยุดที่ %5 °  timeout %6 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR',
+          options:[['หน้า','1'],['หลัง','-1']] },
+        { type:'field_dropdown', name:'YAW',
+          options:[
+            ['↑','0'],['→','90'],['↓','180'],['←','270'],
+            ['↗','45'],['↘','135'],['↙','225'],['↖','315'],
+          ]
+        },
+        { type:'input_value', name:'SMAX',    check:'Number' },
+        { type:'input_value', name:'SMIN',    check:'Number' },
+        { type:'input_value', name:'THR',     check:'Number' },
+        { type:'input_value', name:'TIMEOUT', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#0d9488',
+      tooltip:'ดิฟ (ไม่มี PID) — เลือก หน้า/หลัง และทิศด้วยลูกศร ' +
+              'ความเร็วชะลอตามมุมที่เหลือ ล้อในแตะเบา (พอร์ตจาก TurnF_S/TurnB_S)' },
+
+    // แบบ lv': ทิศเป็นค่าตัวเลขพิมพ์/เสียบได้
+    { type:'razors3_diff_val',
+      message0:'↩↪ ดิฟ %1 ทิศ %2 ° เร็วสุด %3 ช้าสุด %4 หยุดที่ %5 °  timeout %6 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR',
+          options:[['หน้า','1'],['หลัง','-1']] },
+        { type:'input_value', name:'YAW',     check:'Number' },
+        { type:'input_value', name:'SMAX',    check:'Number' },
+        { type:'input_value', name:'SMIN',    check:'Number' },
+        { type:'input_value', name:'THR',     check:'Number' },
+        { type:'input_value', name:'TIMEOUT', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#0f766e',
+      tooltip:'ดิฟ (ไม่มี PID) — พิมพ์องศาเอง เลือก หน้า/หลัง (พอร์ตจาก TurnF_S/TurnB_S)' },
+
+    // ── RAZORS3 หมุน (Spin in place) blocks ─────────────────────
+    //  พอร์ตจากบอร์ดจริง razor_s4 → spinTo_F / spinTo_B
+    //  หมุนอยู่กับที่ ไม่มี PID: ล้อสองข้างหมุนสวนกัน ±speed
+    //  ความเร็วชะลอตามมุมที่เหลือ (ratio = เหลือ/เริ่มต้น)
+    //  หน้า = หน้าชี้เป้า | หลัง = หลังชี้เป้า (เป้า +180°)
+    //  แบบแรก: ทิศจาก dropdown (↑↓←→ ↗↘↙↖)
+    { type:'razors3_turn_dir',
+      message0:'🔄 หมุน %1 ทิศ %2 เร็วสุด %3 ช้าสุด %4 หยุดที่ %5 °  timeout %6 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR',
+          options:[['หน้า','1'],['หลัง','-1']] },
+        { type:'field_dropdown', name:'YAW',
+          options:[
+            ['↑','0'],['→','90'],['↓','180'],['←','270'],
+            ['↗','45'],['↘','135'],['↙','225'],['↖','315'],
+          ]
+        },
+        { type:'input_value', name:'SMAX',    check:'Number' },
+        { type:'input_value', name:'SMIN',    check:'Number' },
+        { type:'input_value', name:'THR',     check:'Number' },
+        { type:'input_value', name:'TIMEOUT', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#0891b2',
+      tooltip:'หมุนในที่ (ไม่มี PID) — เลือก หน้า/หลัง และทิศด้วยลูกศร ' +
+              'ความเร็วชะลอตามมุมที่เหลือ (พอร์ตจาก spinTo_F/spinTo_B)' },
+
+    // แบบ lv': ทิศเป็นค่าตัวเลขพิมพ์/เสียบได้
+    { type:'razors3_turn_val',
+      message0:'🔄 หมุน %1 ทิศ %2 ° เร็วสุด %3 ช้าสุด %4 หยุดที่ %5 °  timeout %6 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR',
+          options:[['หน้า','1'],['หลัง','-1']] },
+        { type:'input_value', name:'YAW',     check:'Number' },
+        { type:'input_value', name:'SMAX',    check:'Number' },
+        { type:'input_value', name:'SMIN',    check:'Number' },
+        { type:'input_value', name:'THR',     check:'Number' },
+        { type:'input_value', name:'TIMEOUT', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#0e7490',
+      tooltip:'หมุนในที่ (ไม่มี PID) — พิมพ์องศาเอง เลือก หน้า/หลัง (พอร์ตจาก spinTo_F/spinTo_B)' },
 
     // ── Timing ───────────────────────────────────────────────
     { type:'robot_delay',
@@ -497,6 +716,15 @@ const BlockEditor = (() => {
   //  TOOLBOX (JSON format for Blockly 10+)
   // ══════════════════════════════════════════════════════════
   const TOOLBOX = { kind:'categoryToolbox', contents:[
+    { kind:'category', name:'🤖 RAZORS3', colour:'#d97706', contents:[
+        _blk('razors3_move_dir', {STARTSPD:30, SPD:50, TIME:500, KP:1, KI:0, KD:0.1, RAMPUP:0, RAMPDOWN:0}),
+        _blk('razors3_move_val', {ANGLE:0, STARTSPD:30, SPD:50, TIME:500, KP:1, KI:0, KD:0.1, RAMPUP:0, RAMPDOWN:0}),
+        _blk('razors3_diff_dir', {SMAX:80, SMIN:20, THR:3, TIMEOUT:2000}),
+        _blk('razors3_diff_val', {YAW:90, SMAX:80, SMIN:20, THR:3, TIMEOUT:2000}),
+        _blk('razors3_turn_dir', {SMAX:80, SMIN:30, THR:3, TIMEOUT:2000}),
+        _blk('razors3_turn_val', {YAW:90, SMAX:80, SMIN:30, THR:3, TIMEOUT:2000}),
+    ]},
+    { kind:'sep' },
     { kind:'category', name:'🚀 Motion', colour:'#db2777', contents:[
         _blk('robot_fd',   {SPEED: 70}),
         _blk('robot_bk',   {SPEED: 60}),
@@ -665,10 +893,11 @@ const BlockEditor = (() => {
 
     gen.INDENT = '  ';
 
-    // helper: Blockly 10 คืน UUID จาก getFieldValue('VAR') → ต้องแปลงเป็นชื่อ
+    // helper: Blockly 10 คืน UUID จาก getFieldValue('VAR') → ต้องแปลงเป็นชื่อ + sanitize
     const _varName = (b, field = 'VAR') => {
-      const id = b.getFieldValue(field);
-      return b.workspace?.getVariableById(id)?.name || id;
+      const id   = b.getFieldValue(field);
+      const name = b.workspace?.getVariableById(id)?.name || id;
+      return _toIdent(name);
     };
 
     // scrub_ — เชื่อมบรรทัดต่อเนื่อง
@@ -708,6 +937,77 @@ const BlockEditor = (() => {
       const d = g.valueToCode(b,'DEG',  g.ORDER_NONE)||'90';
       const s = g.valueToCode(b,'SPEED',g.ORDER_NONE)||'50';
       return `gyroTurn(${d}, ${s});\n`;
+    };
+
+    // ── RAZORS3 generators ─────────────────────────────────────
+    //  args: razorMoveDir(dir, ทิศ, speed, time, kp, ki, kd, เร่ง, ชะลอ, ความเร็วต้น)
+    gen.forBlock['razors3_move_dir'] = (b,g) => {
+      const dir     = b.getFieldValue('DIR');
+      const angle   = b.getFieldValue('ANGLE');   // ค่าจาก dropdown เช่น '0','90','270'
+      const startsp = g.valueToCode(b,'STARTSPD',g.ORDER_NONE)||'30';
+      const spd     = g.valueToCode(b,'SPD',     g.ORDER_NONE)||'50';
+      const time    = g.valueToCode(b,'TIME',    g.ORDER_NONE)||'500';
+      const kp      = g.valueToCode(b,'KP',      g.ORDER_NONE)||'1';
+      const ki      = g.valueToCode(b,'KI',      g.ORDER_NONE)||'0';
+      const kd      = g.valueToCode(b,'KD',      g.ORDER_NONE)||'0.1';
+      const rampup  = g.valueToCode(b,'RAMPUP',  g.ORDER_NONE)||'0';
+      const rampdn  = g.valueToCode(b,'RAMPDOWN',g.ORDER_NONE)||'0';
+      return `razorMoveDir(${dir},${angle},${spd},${time},${kp},${ki},${kd},${rampup},${rampdn},${startsp});\n`;
+    };
+    gen.forBlock['razors3_move_val'] = (b,g) => {
+      const dir     = b.getFieldValue('DIR');
+      const angle   = g.valueToCode(b,'ANGLE',   g.ORDER_NONE)||'0';
+      const startsp = g.valueToCode(b,'STARTSPD',g.ORDER_NONE)||'30';
+      const spd     = g.valueToCode(b,'SPD',     g.ORDER_NONE)||'50';
+      const time    = g.valueToCode(b,'TIME',    g.ORDER_NONE)||'500';
+      const kp      = g.valueToCode(b,'KP',      g.ORDER_NONE)||'1';
+      const ki      = g.valueToCode(b,'KI',      g.ORDER_NONE)||'0';
+      const kd      = g.valueToCode(b,'KD',      g.ORDER_NONE)||'0.1';
+      const rampup  = g.valueToCode(b,'RAMPUP',  g.ORDER_NONE)||'0';
+      const rampdn  = g.valueToCode(b,'RAMPDOWN',g.ORDER_NONE)||'0';
+      return `razorMoveVal(${dir},${angle},${spd},${time},${kp},${ki},${kd},${rampup},${rampdn},${startsp});\n`;
+    };
+
+    // ดิฟ — Differential pivot (พอร์ตจาก TurnF_S/TurnB_S)
+    //  args: razorDiffDir(dir, yaw, maxSpd, minSpd, stopAt, timeoutMs)
+    gen.forBlock['razors3_diff_dir'] = (b,g) => {
+      const dir  = b.getFieldValue('DIR');        // '1'=หน้า | '-1'=หลัง
+      const yaw  = b.getFieldValue('YAW');        // ค่าจาก dropdown '0','90',...
+      const smax = g.valueToCode(b,'SMAX',   g.ORDER_NONE)||'80';
+      const smin = g.valueToCode(b,'SMIN',   g.ORDER_NONE)||'20';
+      const thr  = g.valueToCode(b,'THR',    g.ORDER_NONE)||'3';
+      const tout = g.valueToCode(b,'TIMEOUT',g.ORDER_NONE)||'2000';
+      return `razorDiffDir(${dir},${yaw},${smax},${smin},${thr},${tout});\n`;
+    };
+    gen.forBlock['razors3_diff_val'] = (b,g) => {
+      const dir  = b.getFieldValue('DIR');
+      const yaw  = g.valueToCode(b,'YAW',    g.ORDER_NONE)||'90';
+      const smax = g.valueToCode(b,'SMAX',   g.ORDER_NONE)||'80';
+      const smin = g.valueToCode(b,'SMIN',   g.ORDER_NONE)||'20';
+      const thr  = g.valueToCode(b,'THR',    g.ORDER_NONE)||'3';
+      const tout = g.valueToCode(b,'TIMEOUT',g.ORDER_NONE)||'2000';
+      return `razorDiffVal(${dir},${yaw},${smax},${smin},${thr},${tout});\n`;
+    };
+
+    // หมุน — Spin in place (พอร์ตจาก spinTo_F/spinTo_B)
+    //  args: razorTurnDir(dir, yaw, maxSpd, minSpd, stopAt, timeoutMs)
+    gen.forBlock['razors3_turn_dir'] = (b,g) => {
+      const dir  = b.getFieldValue('DIR');        // '1'=หน้า | '-1'=หลัง
+      const yaw  = b.getFieldValue('YAW');        // ค่าจาก dropdown '0','90',...
+      const smax = g.valueToCode(b,'SMAX',   g.ORDER_NONE)||'80';
+      const smin = g.valueToCode(b,'SMIN',   g.ORDER_NONE)||'30';
+      const thr  = g.valueToCode(b,'THR',    g.ORDER_NONE)||'3';
+      const tout = g.valueToCode(b,'TIMEOUT',g.ORDER_NONE)||'2000';
+      return `razorTurnDir(${dir},${yaw},${smax},${smin},${thr},${tout});\n`;
+    };
+    gen.forBlock['razors3_turn_val'] = (b,g) => {
+      const dir  = b.getFieldValue('DIR');
+      const yaw  = g.valueToCode(b,'YAW',    g.ORDER_NONE)||'90';
+      const smax = g.valueToCode(b,'SMAX',   g.ORDER_NONE)||'80';
+      const smin = g.valueToCode(b,'SMIN',   g.ORDER_NONE)||'30';
+      const thr  = g.valueToCode(b,'THR',    g.ORDER_NONE)||'3';
+      const tout = g.valueToCode(b,'TIMEOUT',g.ORDER_NONE)||'2000';
+      return `razorTurnVal(${dir},${yaw},${smax},${smin},${thr},${tout});\n`;
     };
 
     // Timing
@@ -923,6 +1223,11 @@ const BlockEditor = (() => {
       const value = g.valueToCode(b,'VALUE',g.ORDER_ASSIGNMENT)||'0';
       return `${name} = ${value};\n`;
     };
+    gen.forBlock['math_change'] = (b,g) => {
+      const name  = _varName(b)||'x';
+      const delta = g.valueToCode(b,'DELTA',g.ORDER_ASSIGNMENT)||'1';
+      return `${name} += ${delta};\n`;
+    };
 
     // Procedures (functions)
     gen.forBlock['procedures_defnoreturn'] = (b,g) => {
@@ -1117,9 +1422,14 @@ const BlockEditor = (() => {
       grid: { spacing:24, length:4, colour:'#1a2744', snap:true },
     });
 
+    // ── Override Blockly variable dialog → แสดง name + type selector ──
+    try { Blockly.dialog.setPrompt(_showVarDialog); } catch(e) {}
+
     // ── Auto-save: ฟังทุก event ที่เปลี่ยน workspace state ─────
     _workspace.addChangeListener((e) => {
       if (e.isUiEvent) return;  // ข้าม scroll, zoom, click ธรรมดา
+      // ลบ type เมื่อตัวแปรถูกลบ
+      if (e.type === 'var_delete' && e.varName) _varTypes.delete(e.varName);
       _schedSave();
     });
 
@@ -1139,6 +1449,9 @@ const BlockEditor = (() => {
       // มี stored แล้ว → ตรวจล็อคอีกรอบ (เผื่อ Blockly reset flag)
       _lockSetupLoop();
     }
+
+    // เติม default ให้บล็อก MOVE เก่าที่โหลดมาแบบช่อง startSpeed/rampUp/rampDown ว่าง
+    _patchMoveDefaults();
   }
 
   // ── Fallback: inject setup+loop โดยตรง ──────────────────────
@@ -1160,6 +1473,30 @@ const BlockEditor = (() => {
     } catch(e) {
       console.warn('[BlockEditor] _injectSetupLoopBlocks failed:', e);
     }
+  }
+
+  // ── Migration: เติม shadow default ให้บล็อก MOVE เก่า ───────
+  //  บล็อก MOVE รุ่นเก่า (ก่อนเพิ่ม startSpeed/rampUp/rampDown) ที่เซฟไว้
+  //  จะโหลดมาโดยช่อง STARTSPD/RAMPUP/RAMPDOWN ว่าง → เติม default ให้
+  //  (เฉพาะช่องที่ยังว่าง — ไม่ทับค่าที่ผู้ใช้ใส่ไว้)
+  function _patchMoveDefaults() {
+    if (!_workspace) return;
+    const DEFS = { STARTSPD: 30, RAMPUP: 0, RAMPDOWN: 0 };
+    try {
+      _workspace.getAllBlocks(false).forEach(b => {
+        if (b.type !== 'razors3_move_dir' && b.type !== 'razors3_move_val') return;
+        for (const [name, val] of Object.entries(DEFS)) {
+          const inp = b.getInput(name);
+          if (!inp || !inp.connection || inp.connection.targetBlock()) continue;  // มีค่าแล้ว → ข้าม
+          const sh = _workspace.newBlock('math_number');
+          sh.setShadow(true);
+          sh.setFieldValue(String(val), 'NUM');
+          if (sh.initSvg) sh.initSvg();
+          if (sh.render)  sh.render();
+          inp.connection.connect(sh.outputConnection);
+        }
+      });
+    } catch (e) { console.warn('[BlockEditor] _patchMoveDefaults failed:', e); }
   }
 
   // ══════════════════════════════════════════════════════════
@@ -1203,10 +1540,15 @@ const BlockEditor = (() => {
       bodyCode = `// Error: ${e.message}\n`;
     }
 
-    // Variable declarations
+    // Variable declarations (ใช้ type จาก _varTypes)
     const vars = _workspace.getAllVariables();
     const varDecl = vars.length
-      ? vars.map(v => `int ${v.name} = 0;`).join('\n') + '\n'
+      ? vars.map(v => {
+          const safeName = _toIdent(v.name);
+          const type     = _varTypes.get(v.name) || 'int';
+          const init     = _VAR_INIT[type] ?? '0';
+          return `${type} ${safeName} = ${init};`;
+        }).join('\n') + '\n'
       : '';
 
     // Function definitions (จาก procedures blocks)
@@ -1227,13 +1569,29 @@ const BlockEditor = (() => {
     if (typeof actSwitch === 'function') actSwitch('code');
   }
 
-  /** ล้าง workspace + localStorage */
+  /** สร้างเวิร์กสเปซใหม่ — ล้างทั้งหมด แล้วโหลด setup+loop เปล่า พร้อมเริ่มใหม่ */
+  function newWorkspace() {
+    if (!_workspace) return;
+    if (!confirm('สร้างเวิร์กสเปซใหม่?\nblock ปัจจุบันทั้งหมดจะถูกล้าง')) return;
+    _workspace.clear();
+    _varTypes.clear();
+    clearTimeout(_saveTimer);
+    _saveTimer = null;
+    localStorage.removeItem(STORAGE_KEY);
+    _injectSetupLoopBlocks();   // setup + loop เปล่า (ไม่มี example) พร้อมเขียนใหม่
+    _saveToStorage();           // บันทึกสถานะใหม่ทันที
+  }
+
+  /** ล้าง block ทั้งหมด — แต่คง setup + loop ไว้เสมอ */
   function clear() {
-    if (_workspace && confirm('ล้าง block ทั้งหมด?')) {
+    if (_workspace && confirm('ล้าง block ทั้งหมด?\n(setup / loop จะยังอยู่)')) {
       _workspace.clear();
+      _varTypes.clear();
       clearTimeout(_saveTimer);          // ยกเลิก pending auto-save ที่ BLOCK_DELETE trigger ไว้
       _saveTimer = null;
       localStorage.removeItem(STORAGE_KEY);
+      _injectSetupLoopBlocks();          // คง setup + loop ไว้ (ไม่ให้หาย)
+      _saveToStorage();
     }
   }
 
@@ -1258,7 +1616,12 @@ const BlockEditor = (() => {
     }
     const vars = _workspace.getAllVariables();
     const varDecl = vars.length
-      ? vars.map(v => `int ${v.name} = 0;`).join('\n') + '\n\n'
+      ? vars.map(v => {
+          const safeName = _toIdent(v.name);
+          const type     = _varTypes.get(v.name) || 'int';
+          const init     = _VAR_INIT[type] ?? '0';
+          return `${type} ${safeName} = ${init};`;
+        }).join('\n') + '\n\n'
       : '';
     const funcDefs = Object.values(_gen.definitions_ || {}).join('\n');
 
@@ -1296,5 +1659,5 @@ const BlockEditor = (() => {
     return document.getElementById('block-editor-wrap')?.style.display === 'flex';
   }
 
-  return { init, open, close, generateCode, getCode, isActive, clear, resize, save: _saveToStorage };
+  return { init, open, close, generateCode, getCode, isActive, newWorkspace, clear, resize, save: _saveToStorage };
 })();

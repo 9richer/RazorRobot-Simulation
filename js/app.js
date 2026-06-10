@@ -714,8 +714,9 @@ function applyImageMap(key) {
   // ── Pre-position: วางหุ่นที่ตำแหน่ง 1 ทันที (ก่อน image โหลด async) ──────
   // ป้องกัน robot ปรากฏที่กลางสนาม (world.startX=2) ระหว่างรอภาพโหลด
   if (m.startX !== undefined && sim._state) {
-    sim._state.x   = m.startX;
-    sim._state.y   = m.startY   ?? sim.ROWS * 0.75;
+    const _sp = sim._clampSpawn(m.startX, m.startY ?? sim.ROWS * 0.75);
+    sim._state.x   = _sp.x;
+    sim._state.y   = _sp.y;
     sim._state.dir = m.startDir ?? (-Math.PI / 2);
     sim._state.m1  = 0;
     sim._state.m2  = 0;
@@ -778,18 +779,18 @@ function applyImageMap(key) {
     sim.trail    = [];
     sim._stopped = false;
     sim._simMs   = 0;
+    const _sp = sim._clampSpawn(m.startX ?? (baseCols / 2), m.startY ?? (baseRows * 0.75));
     sim._state   = {
-      x:   m.startX   ?? (baseCols / 2),
-      y:   m.startY   ?? (baseRows * 0.75),
+      x:   _sp.x,
+      y:   _sp.y,
       dir: m.startDir ?? (-Math.PI / 2),
       m1: 0, m2: 0,
     };
 
-    // ── Campaign / rule layer ─────────────────────────────────
-    if (m.rule === 'qbd_campaign' && typeof QBDCampaign !== 'undefined') {
-      QBDCampaign.apply(sim, m.qbdCampaign || {});
-    } else if (typeof QBDCampaign !== 'undefined') {
-      QBDCampaign.clear();
+    // ── Campaign / rule layer (generic ผ่าน RuleRegistry) ─────
+    if (typeof RuleRegistry !== 'undefined') {
+      if (m.rule) RuleRegistry.activate(m.rule, sim, m.ruleConfig || m.qbdCampaign || {});
+      else        RuleRegistry.deactivate();
     }
 
     // ── แสดงภาพ ───────────────────────────────────────────────
@@ -820,14 +821,172 @@ function applyImageMap(key) {
 // ─── Map Popup ──────────────────────────────────────────────────
 const PRESET_MAPS = []; // ไม่มี preset สนามวาด — ใช้สนามภาพจากโฟลเดอร์ maps/ แทน
 
-function openMapPopup() {
+// ── tab state: 'basic' | 'mission' ──────────────────────────
+let _popupTab = 'basic';
+
+function switchMapTab(tab) {
+  _popupTab = tab;
+  document.getElementById('mptab-basic')  ?.classList.toggle('active', tab === 'basic');
+  document.getElementById('mptab-mission')?.classList.toggle('active', tab === 'mission');
   _populatePopupSelect();
+  // เลือก option แรกของ tab ใหม่
+  const sel = document.getElementById('popup-map-select');
+  if (sel?.options.length > 0) {
+    sel.value = sel.options[0].value;
+    _updatePopupScaleFromMap(sel.value);
+    _renderMapPreview(sel.value);
+    _updateDeleteBtn(sel.value);
+  }
+  _renderMapHubCards();   // วาดการ์ดสนามใหม่ตาม tab
+}
+
+/** เปิด Map Editor (ตัวใหม่ Pro) จากเมนู "สร้างสนามเอง" ใน hub */
+function openMapEditorFromHub() {
+  closeMapPopup();
+  if (typeof MapEditorPro !== 'undefined') MapEditorPro.open();
+  else document.getElementById('btn-map-editor')?.click();   // fallback ของเดิม
+}
+
+// ── Map Hub: card grid (ชั้น UI บน popup-map-select) ─────────
+function _mapEsc(s) {
+  return String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+}
+
+/** ข้อมูล map object จาก key (folder / อัปโหลด) */
+function _mapMetaFor(key) {
+  return getImageMaps()[key] || (typeof FOLDER_MAP_ENTRIES !== 'undefined' && FOLDER_MAP_ENTRIES[key]) || null;
+}
+
+function _buildMapCard(key, name) {
+  const card = document.createElement('button');
+  card.className   = 'mp-card';
+  card.dataset.key = key;
+
+  const m   = _mapMetaFor(key);
+  const src = m && (m.data || m.path);
+
+  const thumb = document.createElement('div');
+  thumb.className = 'mp-card-thumb';
+  if (src) {
+    const img = document.createElement('img');
+    img.src = src; img.alt = name; img.loading = 'lazy';
+    img.onerror = () => { thumb.classList.add('mp-thumb-grid'); img.remove(); };
+    thumb.appendChild(img);
+  } else {
+    thumb.classList.add('mp-thumb-grid');   // สนามวาด (ไม่มีภาพ)
+  }
+  const tick = document.createElement('div');
+  tick.className = 'mp-card-tick'; tick.textContent = '✓';
+  thumb.appendChild(tick);
+
+  // meta: ขนาด + rule badge (ถ้ามี)
+  const sizeStr = m ? `${m.realW || '?'}×${m.realH || '?'} cm` : 'สนามวาด';
+  let badge = '';
+  const fm = (typeof FOLDER_MAP_ENTRIES !== 'undefined') && FOLDER_MAP_ENTRIES[key];
+  if (fm && fm.rule && typeof RuleRegistry !== 'undefined') {
+    const rd = RuleRegistry.describe().find(r => r.id === fm.rule);
+    if (rd) badge = `<span class="mp-card-rule">${_mapEsc(rd.name)}</span>`;
+  }
+
+  const info = document.createElement('div');
+  info.className = 'mp-card-info';
+  info.innerHTML = `<div class="mp-card-name">${_mapEsc(name)}</div>` +
+                   `<div class="mp-card-meta">${_mapEsc(sizeStr)}${badge}</div>`;
+
+  card.appendChild(thumb);
+  card.appendChild(info);
+  card.addEventListener('click', () => _selectMapCard(key));
+  return card;
+}
+
+/** เลือกการ์ด → set hidden select + dispatch change (reuse logic เดิม) */
+function _selectMapCard(key) {
+  const sel = document.getElementById('popup-map-select');
+  if (!sel) return;
+  sel.value = key;
+  sel.dispatchEvent(new Event('change'));   // → _updatePopupScaleFromMap + _renderMapPreview + _updateDeleteBtn
+  document.querySelectorAll('#mp-card-grid .mp-card')
+    .forEach(c => c.classList.toggle('sel', c.dataset.key === key));
+  _updateSelectedName();
+}
+
+/** วาดการ์ดทั้งหมดจาก options ใน popup-map-select (ที่ _populatePopupSelect เติมไว้) */
+function _renderMapHubCards() {
+  const grid = document.getElementById('mp-card-grid');
+  const sel  = document.getElementById('popup-map-select');
+  if (!grid || !sel) return;
+  grid.innerHTML = '';
+
+  const opts = Array.from(sel.options).filter(o => o.value);  // ข้าม placeholder ที่ disabled
+  for (const o of opts) {
+    const card = _buildMapCard(o.value, o.text);
+    if (o.value === sel.value) card.classList.add('sel');
+    grid.appendChild(card);
+  }
+
+  // การ์ดอัปโหลด (เฉพาะหมวดสนามสำเร็จรูป)
+  if (_popupTab === 'basic') {
+    const add = document.createElement('button');
+    add.className = 'mp-card-add';
+    add.innerHTML = '<i>+</i><span>อัปโหลดภาพสนาม</span>';
+    add.addEventListener('click', () => document.getElementById('popup-map-image-input')?.click());
+    grid.appendChild(add);
+  }
+
+  if (!opts.length && _popupTab !== 'basic') {
+    grid.innerHTML = '<div class="mp-empty">— ยังไม่มีสนามในหมวดนี้ —</div>';
+  }
+
+  _updateHubMeta();
+  _updateSelectedName();
+}
+
+function _updateSelectedName() {
+  const sel = document.getElementById('popup-map-select');
+  const el  = document.getElementById('mp-selected-name');
+  if (!sel || !el) return;
+  const opt = Array.from(sel.options).find(o => o.value === sel.value);
+  el.textContent = opt ? opt.text : '—';
+}
+
+function _updateHubMeta() {
+  const isMission = _popupTab === 'mission';
+  const title = document.getElementById('mp-section-title');
+  const sub   = document.getElementById('mp-section-sub');
+  if (title) title.textContent = isMission ? 'สนามภารกิจ' : 'สนามสำเร็จรูป';
+  if (sub)   sub.textContent   = isMission ? 'สนามที่มีกติกา — เก็บคะแนน จับเวลา' : 'สนามพร้อมใช้ + ที่อัปโหลด';
+
+  const folder = (typeof FOLDER_MAPS !== 'undefined') ? FOLDER_MAPS : [];
+  const customN = Object.keys(CUSTOM_TRACKS || {})
+    .filter(k => !k.startsWith('preset_') && !k.startsWith('mapimg_') && !k.startsWith('imgmap_')).length;
+  const basicN = folder.filter(m => m.category !== 'mission').length + Object.keys(getImageMaps()).length + customN;
+  const missN  = folder.filter(m => m.category === 'mission').length;
+
+  const bb = document.getElementById('mp-badge-basic');   if (bb) bb.textContent = basicN;
+  const mb = document.getElementById('mp-badge-mission'); if (mb) mb.textContent = missN;
+  const rc = document.getElementById('mp-rail-count');    if (rc) rc.textContent = (basicN + missN) + ' สนามทั้งหมด';
+}
+
+function openMapPopup() {
+  // sync tab กับแมพที่ใช้อยู่ปัจจุบัน
   const currentVal = document.getElementById('map-select')?.value || 'mapimg_qbd';
+  const curMeta = (typeof FOLDER_MAP_ENTRIES !== 'undefined' && FOLDER_MAP_ENTRIES[currentVal]);
+  const curTab  = (curMeta?.category === 'mission') ? 'mission' : 'basic';
+  _popupTab = curTab;
+  document.getElementById('mptab-basic')  ?.classList.toggle('active', curTab === 'basic');
+  document.getElementById('mptab-mission')?.classList.toggle('active', curTab === 'mission');
+
+  _populatePopupSelect();
   const popupSel = document.getElementById('popup-map-select');
-  if (popupSel) { popupSel.value = currentVal; }
-  _updatePopupScaleFromMap(currentVal);
-  _renderMapPreview(currentVal);
-  _updateDeleteBtn(currentVal);
+  if (popupSel) {
+    popupSel.value = currentVal;
+    if (!popupSel.value && popupSel.options.length > 0)
+      popupSel.value = popupSel.options[0].value;
+  }
+  _updatePopupScaleFromMap(popupSel?.value || currentVal);
+  _renderMapPreview(popupSel?.value || currentVal);
+  _updateDeleteBtn(popupSel?.value || currentVal);
+  _renderMapHubCards();   // วาดการ์ด + ไฮไลต์สนามปัจจุบัน
   document.getElementById('map-popup-overlay').classList.remove('hidden');
 }
 
@@ -846,45 +1005,73 @@ function _populatePopupSelect() {
   const sel = document.getElementById('popup-map-select');
   if (!sel) return;
   sel.innerHTML = '';
+  const tab = _popupTab || 'basic';
 
-  // ── สนามภาพจากโฟลเดอร์ maps/ ──────────────────────────────────
-  if (typeof FOLDER_MAPS !== 'undefined' && FOLDER_MAPS.length > 0) {
-    const grp = document.createElement('optgroup');
-    grp.label = '🖼️ สนามภาพ';
-    for (const m of FOLDER_MAPS) {
+  if (tab === 'mission') {
+    // ── ภารกิจ: แสดงเฉพาะ FOLDER_MAPS ที่มี category === 'mission' ──
+    const missionMaps = (typeof FOLDER_MAPS !== 'undefined' ? FOLDER_MAPS : [])
+      .filter(m => m.category === 'mission');
+    if (missionMaps.length > 0) {
+      const grp = document.createElement('optgroup');
+      grp.label = '🎯 ภารกิจ';
+      for (const m of missionMaps) {
+        const opt = document.createElement('option');
+        opt.value = m.key; opt.textContent = m.name;
+        grp.appendChild(opt);
+      }
+      sel.appendChild(grp);
+    } else {
       const opt = document.createElement('option');
-      opt.value = m.key; opt.textContent = m.name;
-      grp.appendChild(opt);
+      opt.value = ''; opt.textContent = '— ยังไม่มีภารกิจ —'; opt.disabled = true;
+      sel.appendChild(opt);
     }
-    sel.appendChild(grp);
-  }
+  } else {
+    // ── สนามเบสิก: FOLDER_MAPS ที่ไม่ใช่ mission + สนามวาด + อัปโหลด ──
+    const basicFolderMaps = (typeof FOLDER_MAPS !== 'undefined' ? FOLDER_MAPS : [])
+      .filter(m => m.category !== 'mission');
+    if (basicFolderMaps.length > 0) {
+      const grp = document.createElement('optgroup');
+      grp.label = '🖼️ สนามภาพ';
+      for (const m of basicFolderMaps) {
+        const opt = document.createElement('option');
+        opt.value = m.key; opt.textContent = m.name;
+        grp.appendChild(opt);
+      }
+      sel.appendChild(grp);
+    }
 
-  // ── สนามที่วาดเอง (Map Editor) ─────────────────────────────────
-  const customKeys = Object.keys(CUSTOM_TRACKS)
-    .filter(k => !k.startsWith('preset_') && !k.startsWith('mapimg_') && !k.startsWith('imgmap_'));
-  if (customKeys.length > 0) {
-    const grp = document.createElement('optgroup');
-    grp.label = '✏️ สนามวาด';
-    for (const key of customKeys) {
-      const opt = document.createElement('option');
-      opt.value = key; opt.textContent = CUSTOM_TRACKS[key].name || key;
-      grp.appendChild(opt);
+    // สนามวาด (Map Editor)
+    const customKeys = Object.keys(CUSTOM_TRACKS)
+      .filter(k => !k.startsWith('preset_') && !k.startsWith('mapimg_') && !k.startsWith('imgmap_'));
+    if (customKeys.length > 0) {
+      const grp = document.createElement('optgroup');
+      grp.label = '✏️ สนามวาด';
+      for (const key of customKeys) {
+        const opt = document.createElement('option');
+        opt.value = key; opt.textContent = CUSTOM_TRACKS[key].name || key;
+        grp.appendChild(opt);
+      }
+      sel.appendChild(grp);
     }
-    sel.appendChild(grp);
-  }
 
-  // ── สนามภาพอัปโหลด ────────────────────────────────────────────
-  const imgMaps = getImageMaps();
-  const imgKeys = Object.keys(imgMaps);
-  if (imgKeys.length > 0) {
-    const grp = document.createElement('optgroup');
-    grp.label = '📷 สนามภาพ (อัปโหลด)';
-    for (const [key, m] of Object.entries(imgMaps)) {
-      const opt = document.createElement('option');
-      opt.value = key; opt.textContent = m.name || key;
-      grp.appendChild(opt);
+    // สนามภาพอัปโหลด
+    const imgMaps = getImageMaps();
+    if (Object.keys(imgMaps).length > 0) {
+      const grp = document.createElement('optgroup');
+      grp.label = '📷 สนามอัปโหลด';
+      for (const [key, m] of Object.entries(imgMaps)) {
+        const opt = document.createElement('option');
+        opt.value = key; opt.textContent = m.name || key;
+        grp.appendChild(opt);
+      }
+      sel.appendChild(grp);
     }
-    sel.appendChild(grp);
+
+    if (sel.options.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = ''; opt.textContent = '— ยังไม่มีสนามเบสิก —'; opt.disabled = true;
+      sel.appendChild(opt);
+    }
   }
 }
 
@@ -973,7 +1160,7 @@ function applyMapFromPopup() {
     applyImageMap(key);   // reads realW/realH จาก metadata
   } else {
     // ล้าง I/O state ก่อน + setMap ครั้งเดียว (ไม่ต้อง sim.reset() ซ้ำ)
-    if (typeof QBDCampaign !== 'undefined') QBDCampaign.clear();
+    if (typeof RuleRegistry !== 'undefined') RuleRegistry.deactivate();
     sim._pins.clear();
     sim._pinModes.clear();
     sim._sensors = new Float32Array(9).fill(512);
@@ -993,14 +1180,20 @@ function applyMapFromPopup() {
     hiddenSel.value = key;
   }
 
+  // ── Basic mode: ปิด campaign เสมอ ──────────────────────────
+  if (_popupTab === 'basic' && typeof RuleRegistry !== 'undefined') {
+    RuleRegistry.deactivate();
+  }
+
   // Sync header label + status bar
   _syncHdrMapLabel(key);
   const sbMap = document.getElementById('sb-map');
   if (sbMap) {
     const opts = document.getElementById('popup-map-select')?.options;
-    sbMap.textContent = Array.from(opts || []).find(o => o.value === key)?.text || key;
+    const mapName = Array.from(opts || []).find(o => o.value === key)?.text || key;
+    sbMap.textContent = _popupTab === 'basic' ? mapName : mapName;
   }
-  _refreshCampaignStatusForMap(key);
+  if (_popupTab !== 'basic') _refreshCampaignStatusForMap(key);
 
   try { localStorage.setItem('razorbot_lastMap', key); } catch(_) {}
   if (typeof DataPanel !== 'undefined') DataPanel.updateMapInfo(key);
@@ -1023,9 +1216,9 @@ function _syncHdrMapLabel(key) {
 }
 
 function _refreshCampaignStatusForMap(key) {
-  if (typeof QBDCampaign === 'undefined') return;
+  if (typeof RuleRegistry === 'undefined') return;
   const meta = (typeof FOLDER_MAP_ENTRIES !== 'undefined') ? FOLDER_MAP_ENTRIES[key] : null;
-  if (meta?.rule === 'qbd_campaign') QBDCampaign.refreshStatus?.();
+  if (meta?.rule && RuleRegistry.activeId() === meta.rule) RuleRegistry.refreshStatus();
 }
 
 function refreshMapSelect() {
@@ -1177,6 +1370,11 @@ function init() {
   // ── Block Editor (Blockly) ─────────────────────────────────
   if (typeof BlockEditor !== 'undefined') {
     BlockEditor.init(editor);
+  }
+
+  // ใช้โหมด editor ที่บันทึกไว้ (ดีฟอลต์ = blocks) หลัง BlockEditor พร้อม
+  if (typeof setEditorMode === 'function') {
+    setEditorMode(window._editorMode || 'blocks');
   }
 
   fitCanvas();
@@ -1391,7 +1589,7 @@ function init() {
         return;
       }
     } else {
-      if (typeof QBDCampaign !== 'undefined') QBDCampaign.clear();
+      if (typeof RuleRegistry !== 'undefined') RuleRegistry.deactivate();
       sim.setMap(val); sim.draw();
     }
     try { localStorage.setItem('razorbot_lastMap', val); } catch(_) {}
@@ -1931,12 +2129,13 @@ async function compileAndRun() {
       sim.world.resetMission();
       const mapMeta = getImageMaps()[currentMap] ||
         (typeof FOLDER_MAP_ENTRIES !== 'undefined' && FOLDER_MAP_ENTRIES[currentMap]);
-      if (mapMeta?.rule === 'qbd_campaign' && typeof QBDCampaign !== 'undefined') {
-        QBDCampaign.reset();
+      if (mapMeta?.rule && typeof RuleRegistry !== 'undefined' && RuleRegistry.activeId() === mapMeta.rule) {
+        RuleRegistry.reset();
       }
     }
-    sim._state.x   = _px;
-    sim._state.y   = _py;
+    const _sp = sim._clampSpawn(_px, _py);
+    sim._state.x   = _sp.x;
+    sim._state.y   = _sp.y;
     sim._state.dir = _pd;
     sim._state.m1  = 0;
     sim._state.m2  = 0;
@@ -2070,13 +2269,14 @@ function _imageMapReset(key) {
   if (sim.world) {
     sim.world.obstacles = sim.world.obstacles.filter(o => !o._kicked);  // ← เก็บ cube ออก
     sim.world.resetMission();
-    if (m?.rule === 'qbd_campaign' && typeof QBDCampaign !== 'undefined') {
-      QBDCampaign.reset();
+    if (m?.rule && typeof RuleRegistry !== 'undefined' && RuleRegistry.activeId() === m.rule) {
+      RuleRegistry.reset();
     }
   }
+  const _sp = sim._clampSpawn(m?.startX ?? (sim.COLS / 2), m?.startY ?? (sim.ROWS * 0.75));
   sim._state = {
-    x:   m?.startX   ?? (sim.COLS / 2),
-    y:   m?.startY   ?? (sim.ROWS * 0.75),
+    x:   _sp.x,
+    y:   _sp.y,
     dir: m?.startDir ?? (-Math.PI / 2),
     m1: 0, m2: 0,
   };

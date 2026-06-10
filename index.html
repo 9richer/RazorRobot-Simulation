@@ -9,17 +9,22 @@
   <link rel="stylesheet" href="vendor/codemirror/theme/dracula.min.css">
   <link rel="icon" type="image/png" href="assets/logo.png">
   <!-- Three.js โหลดแบบ lazy ผ่าน Renderer3D._preload() (local vendor) -->
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20260610">
   <script>
     // ══════════════════════════════════════════════════════
     // _editorMode — state variable เชื่อถือได้กว่าตรวจ DOM
     // isActive() ใน BlockEditor.js จะตรวจ window._editorMode
     // ══════════════════════════════════════════════════════
-    window._editorMode = 'code';  // 'code' | 'blocks'
+    // ค่าเริ่มต้น = 'blocks' (เปิดมาเป็นบล็อก) — ถ้าผู้ใช้เคยสลับไป code ไว้ จะจำค่านั้น
+    window._editorMode = (function () {
+      try { return localStorage.getItem('razorbot_editor_mode') || 'blocks'; }
+      catch (e) { return 'blocks'; }
+    })();
 
     function setEditorMode(mode) {
       var isBlocks = (mode === 'blocks');
       window._editorMode = mode;  // บันทึก state ก่อนเสมอ
+      try { localStorage.setItem('razorbot_editor_mode', mode); } catch (e) {}
 
       // เปิด/ปิด workspace (ถ้า BlockEditor โหลดแล้ว)
       if (typeof BlockEditor !== 'undefined') {
@@ -151,6 +156,13 @@
       </svg>
       Robot
     </button>
+    <button class="btn-ghost" onclick="MapEditorPro.open()" title="วาดสนาม (Map Editor)">
+      <svg width="14" height="14" viewBox="0 0 18 18" fill="none">
+        <rect x="2" y="2" width="14" height="14" rx="2.5" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M2 7h14M7 7v9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      </svg>
+      วาดสนาม
+    </button>
     <a href="guide.html" target="_blank" class="btn-ghost" style="text-decoration:none;border-radius:99px;padding:5px 14px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:5px;color:var(--sub);background:rgba(129,140,248,.05);border:1px solid rgba(129,140,248,.15)">
       📋 คู่มือ
     </a>
@@ -191,55 +203,7 @@
 ════════════════════════════════════════════════════════ -->
 <div class="app-body">
 
-  <!-- Activity Bar -->
-  <aside class="activity-bar">
-    <button class="act-item" id="act-sim" data-tip="Simulator" onclick="actToggleData('sensors')">
-      <svg viewBox="0 0 18 18" fill="none">
-        <rect x="4" y="6" width="10" height="9" rx="2" stroke="currentColor" stroke-width="1.5"/>
-        <circle cx="7" cy="4.5" r="1.2" stroke="currentColor" stroke-width="1.3"/>
-        <circle cx="11" cy="4.5" r="1.2" stroke="currentColor" stroke-width="1.3"/>
-        <circle cx="6.5" cy="10" r="1.1" fill="currentColor"/>
-        <circle cx="11.5" cy="10" r="1.1" fill="currentColor"/>
-        <path d="M7 6V5.7M11 6V5.7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-      </svg>
-      <span>Simulator</span>
-    </button>
-    <button class="act-item" id="act-console" data-tip="Console" onclick="actFocusConsole()">
-      <svg viewBox="0 0 18 18" fill="none">
-        <rect x="2" y="3" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M5 8l2.5 2.5L5 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M10 13h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
-      <span>Console</span>
-    </button>
-    <button class="act-item" id="act-serial" data-tip="Serial Monitor" onclick="SerialPanel.focusTab()">
-      <svg viewBox="0 0 18 18" fill="none">
-        <rect x="3" y="6" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M6 6V4M12 6V4M9 10v2M7 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-      </svg>
-      <span>Serial</span>
-    </button>
-    <div class="act-sep-h"></div>
-    <button class="act-item" id="act-map" data-tip="วาดสนาม"
-            onclick="document.getElementById('btn-map-editor').click()">
-      <svg viewBox="0 0 18 18" fill="none">
-        <rect x="2" y="2" width="14" height="14" rx="2.5" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M2 7h14M7 7v9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-      </svg>
-      <span>Map</span>
-    </button>
-    <div class="act-spacer"></div>
-    <button class="act-item" id="act-settings" data-tip="Settings"
-            onclick="document.getElementById('btn-robot-config').click()">
-      <svg viewBox="0 0 18 18" fill="none">
-        <circle cx="9" cy="9" r="2.8" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M9 2v1.5M9 14.5V16M2 9h1.5M14.5 9H16M3.8 3.8l1 1M13.2 13.2l1 1M3.8 14.2l1-1M13.2 4.8l1-1"
-              stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-      </svg>
-      <span>Settings</span>
-    </button>
-    <div class="act-status-dot idle" id="act-status-dot"></div>
-  </aside>
+  <!-- Activity Bar removed — Map ย้ายขึ้น toolbar บน · Console/Serial ใช้แท็บล่าง · Settings เปิดจากปุ่ม Robot -->
 
   <!-- ── Blocks Panel ── -->
   <aside class="blocks-panel" id="blocks-panel" style="display:none">
@@ -292,6 +256,12 @@
         <span class="block-editor-title">Block Editor</span>
         <span class="blk-mode-hint">Ctrl+Enter = Run</span>
         <div style="flex:1"></div>
+        <button class="btn-ghost blk-export-btn" onclick="BlockEditor.newWorkspace()" title="สร้างเวิร์กสเปซใหม่ (ล้าง block แล้วเริ่มใหม่)">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path d="M6 2v8M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          New
+        </button>
         <button class="btn-ghost blk-export-btn" onclick="BlockEditor.generateCode()" title="Export C++ ไป Code Editor">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
             <path d="M2 1.5h5l3 3V11H2V1.5z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
@@ -351,6 +321,39 @@
           </div>
         </div>
       </div>
+      <!-- Mission HUD — แสดงเฉพาะตอนมี campaign, อยู่นอก canvas -->
+      <div id="mission-hud-bar" style="display:none">
+        <div class="mhud-section" id="mhud-timer">
+          <span class="mhud-icon">⏱</span>
+          <span class="mhud-val" id="mhud-timer-val">–:––</span>
+          <span class="mhud-label">Timer</span>
+        </div>
+        <div class="mhud-sep"></div>
+        <div class="mhud-section" id="mhud-zones">
+          <span class="mhud-icon">📦</span>
+          <span class="mhud-val" id="mhud-zones-val">0/0</span>
+          <span class="mhud-label">Zones</span>
+        </div>
+        <div class="mhud-sep"></div>
+        <div class="mhud-section" id="mhud-ammo">
+          <span class="mhud-ammo-row">
+            <span class="mhud-ammo-lbl">F</span>
+            <span class="mhud-dots" id="mhud-dots-f"></span>
+          </span>
+          <span class="mhud-ammo-row">
+            <span class="mhud-ammo-lbl">B</span>
+            <span class="mhud-dots" id="mhud-dots-b"></span>
+          </span>
+        </div>
+        <div class="mhud-sep"></div>
+        <div class="mhud-section" id="mhud-score">
+          <span class="mhud-icon">⭐</span>
+          <span class="mhud-val" id="mhud-score-val">0</span>
+          <span class="mhud-label">Score</span>
+        </div>
+        <div class="mhud-status" id="mhud-status"></div>
+      </div>
+
       <div class="sim-wrap" style="position:relative">
         <canvas id="sim-canvas"></canvas>
         <div id="sim-3d-container" style="position:absolute;top:0;left:0;width:100%;height:100%;display:none;"></div>
@@ -577,8 +580,11 @@
 <script src="vendor/blockly/msg/en.js"></script>
 <!-- Engine -->
 <script src="js/engine/World.js?v=20260529"></script>
-<script src="js/engine/rules/QBDCampaign.js?v=20260531"></script>
-<script src="js/engine/Physics.js?v=20260529"></script>
+<script src="js/engine/RealismModel.js?v=20260610"></script>
+<script src="js/engine/rules/RuleRegistry.js?v=20260605"></script>
+<script src="js/engine/rules/QBDCampaign.js?v=20260605"></script>
+<script src="js/engine/rules/RaceRule.js?v=20260605"></script>
+<script src="js/engine/Physics.js?v=20260610"></script>
 <script src="js/engine/Raycaster.js?v=20260529"></script>
 <script src="js/engine/sensors/VirtualSensors.js?v=20260529"></script>
 <script src="js/engine/sensors/SensorRegistry.js?v=20260529"></script>
@@ -588,29 +594,30 @@
 <script src="js/locales.js?v=20260529"></script>
 <script src="js/i18n.js?v=20260529"></script>
 <script src="js/maps/presets.js?v=20260529"></script>
-<script src="js/maps/maplist.js?v=20260529"></script>
+<script src="js/maps/maplist.js?v=20260605"></script>
 <script src="js/robots/registry.js?v=20260529"></script>
 <script src="js/ui/robot-placement.js?v=20260529"></script>
 <script src="js/ui/robot-config.js?v=20260529"></script>
-<script src="js/ui/realism-settings.js?v=20260529"></script>
+<script src="js/ui/realism-settings.js?v=20260610"></script>
 <script src="js/ui/EditorTabs.js?v=20260531"></script>
 <!-- New UI modules -->
 <script src="js/ui/blocks-panel.js?v=20260529"></script>
-<script src="js/ui/block-editor.js?v=20260529"></script>
+<script src="js/ui/block-editor.js?v=20260609"></script>
 <script src="js/ui/data-panel.js?v=20260529"></script>
 <!-- Core -->
 <script src="js/engine/LauncherMesh3D.js?v=20260529"></script>
 <script src="js/engine/RobotMesh3D.js?v=20260529"></script>
 <script src="js/engine/Renderer3D.js?v=20260529"></script>
-<script src="js/sim.js?v=20260529"></script>
+<script src="js/sim.js?v=20260610"></script>
 <script src="js/lang.js?v=20260529"></script>
-<script src="js/exec.js?v=20260529"></script>
+<script src="js/exec.js?v=20260610"></script>
 <script src="js/map-editor.js?v=20260529"></script>
-<script src="js/app.js?v=20260529"></script>
+<script src="js/map-editor-pro.js?v=20260610f"></script>
+<script src="js/app.js?v=20260610"></script>
 <script src="js/serial/SerialManager.js?v=20260529"></script>
 <script src="js/serial/ArduinoBridge.js?v=20260529"></script>
 <script src="js/ui/serial-panel.js?v=20260529"></script>
-<script src="js/ui/robot-designer.js?v=20260529"></script>
+<script src="js/ui/robot-designer.js?v=20260605"></script>
 
 
 <!-- ═══════════════════════════════════════════════════════
@@ -887,7 +894,7 @@
 ═══════════════════════════════════════════════════════ -->
 <div id="map-popup-overlay" class="map-popup-overlay hidden"
      onclick="if(event.target===this)closeMapPopup()">
-  <div class="map-popup-card">
+  <div class="map-popup-card map-hub">
 
     <!-- Header -->
     <div class="map-popup-hdr">
@@ -897,82 +904,236 @@
           <path d="M1 6h14M6 6v9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
         </svg>
         เลือกสนาม
+        <span class="mp-hdr-sub">Field library</span>
       </span>
       <button class="map-popup-close" onclick="closeMapPopup()">✕</button>
     </div>
 
-    <!-- Body: preview  |  controls -->
-    <div class="map-popup-body">
+    <!-- Body: rail | content -->
+    <div class="mp-hub-body">
 
-      <!-- LEFT: preview -->
-      <div class="map-popup-preview-col">
-        <canvas id="map-preview-canvas" width="300" height="150"></canvas>
-        <div id="map-preview-label" class="mp-preview-lbl">เลือกสนามเพื่อดูตัวอย่าง</div>
+      <!-- RAIL -->
+      <nav class="mp-rail">
+        <button class="mp-rail-item" onclick="openMapEditorFromHub()">
+          <svg viewBox="0 0 18 18" fill="none"><path d="M3 13V15h2l8.5-8.5-2-2L3 13z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M11.5 4.5l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span>สร้างสนามเอง</span>
+        </button>
+        <button class="mp-rail-item active" id="mptab-basic" onclick="switchMapTab('basic')">
+          <svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="2.5" width="13" height="13" rx="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 7h13M7 7v8.5" stroke="currentColor" stroke-width="1.2"/></svg>
+          <span>สนามสำเร็จรูป</span>
+          <span class="mp-rail-badge" id="mp-badge-basic"></span>
+        </button>
+        <button class="mp-rail-item" id="mptab-mission" onclick="switchMapTab('mission')">
+          <svg viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6.5" stroke="currentColor" stroke-width="1.4"/><circle cx="9" cy="9" r="2.4" stroke="currentColor" stroke-width="1.4"/></svg>
+          <span>สนามภารกิจ</span>
+          <span class="mp-rail-badge" id="mp-badge-mission"></span>
+        </button>
+        <div class="mp-rail-spacer"></div>
+        <div class="mp-rail-foot" id="mp-rail-count">— สนาม</div>
+      </nav>
+
+      <!-- CONTENT -->
+      <div class="mp-content">
+        <div class="mp-content-hd">
+          <div class="mp-content-title" id="mp-section-title">สนามสำเร็จรูป</div>
+          <div class="mp-content-sub" id="mp-section-sub">สนามพร้อมใช้ + ที่อัปโหลด</div>
+        </div>
+        <div class="mp-grid" id="mp-card-grid"></div>
+        <div class="mp-detail" id="mp-detail">
+          <span class="mp-detail-lbl">ขนาดจริง</span>
+          <input type="number" id="map-real-w" class="mp-detail-input" min="30" max="3000" step="10" value="240">
+          <span class="mp-detail-x">×</span>
+          <input type="number" id="map-real-h" class="mp-detail-input" min="30" max="3000" step="10" value="120">
+          <span class="mp-detail-unit">cm</span>
+          <span class="mp-detail-hint" id="map-scale-hint">8 × 4 ช่อง</span>
+          <button id="popup-btn-delete" class="mp-detail-del" style="display:none" title="ลบสนามนี้ออกจาก Storage">🗑️ ลบ</button>
+        </div>
       </div>
+    </div>
 
-      <!-- RIGHT: controls -->
-      <div class="map-popup-ctrl-col">
+    <!-- Footer -->
+    <div class="mp-hub-footer">
+      <div class="mp-foot-sel">เลือก: <span id="mp-selected-name">—</span></div>
+      <button class="btn-ghost" onclick="closeMapPopup()">ยกเลิก</button>
+      <button class="btn-run" id="popup-btn-save">
+        <svg viewBox="0 0 12 12" fill="none" width="11" height="11"><polygon points="1,0 11,6 1,12" fill="currentColor"/></svg>
+        ใช้สนามนี้
+      </button>
+    </div>
 
-        <label class="mp-label">สนาม</label>
-        <select id="popup-map-select" class="mp-select"></select>
+    <!-- hidden machinery (เก็บไว้ให้ JS เดิมทำงาน) -->
+    <select id="popup-map-select" style="display:none"></select>
+    <button id="popup-btn-upload" style="display:none"></button>
+    <input type="file" id="popup-map-image-input" accept="image/png,image/jpeg,image/gif" style="display:none">
+    <div style="display:none" aria-hidden="true">
+      <canvas id="map-preview-canvas" width="300" height="150"></canvas>
+      <div id="map-preview-label" class="mp-preview-lbl"></div>
+    </div>
 
-        <div class="mp-divider"></div>
-
-        <label class="mp-label">ขนาดสนามจริง</label>
-        <div class="mp-scale-row">
-          <div class="mp-scale-field">
-            <span class="mp-scale-sub">กว้าง</span>
-            <input type="number" id="map-real-w" class="mp-scale-input"
-                   min="30" max="3000" step="10" value="240">
-            <span class="mp-scale-unit">cm</span>
-          </div>
-          <span class="mp-scale-times">×</span>
-          <div class="mp-scale-field">
-            <span class="mp-scale-sub">ยาว</span>
-            <input type="number" id="map-real-h" class="mp-scale-input"
-                   min="30" max="3000" step="10" value="120">
-            <span class="mp-scale-unit">cm</span>
-          </div>
-        </div>
-        <div class="mp-scale-hint" id="map-scale-hint">8 × 4 ช่อง · 30 cm/ช่อง</div>
-
-        <div class="mp-divider"></div>
-
-        <label class="mp-label">อัปโหลดภาพสนาม</label>
-        <button class="mp-upload-btn" id="popup-btn-upload">
-          <svg viewBox="0 0 16 16" fill="none" width="14" height="14">
-            <rect x="1" y="9" width="14" height="6" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
-            <path d="M8 6V1M5 4l3-3 3 3" stroke="currentColor" stroke-width="1.5"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M3.5 12h2M7 12h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-          </svg>
-          เลือกไฟล์ PNG / JPG
-        </button>
-        <input type="file" id="popup-map-image-input"
-               accept="image/png,image/jpeg,image/gif" style="display:none">
-
-        <!-- ปุ่มลบ — แสดงเฉพาะสนามที่ผู้ใช้อัปโหลด (imgmap_) -->
-        <button id="popup-btn-delete" class="mp-delete-btn" style="display:none"
-                title="ลบสนามภาพนี้ออกจาก Storage">
-          🗑️ ลบสนามนี้
-        </button>
-
-        <div class="mp-footer">
-          <button class="btn-ghost mp-btn-cancel" onclick="closeMapPopup()">ยกเลิก</button>
-          <button class="btn-run  mp-btn-save"   id="popup-btn-save">
-            <svg viewBox="0 0 14 14" fill="none" width="13" height="13">
-              <rect x=".5" y=".5" width="13" height="13" rx="2" stroke="currentColor" stroke-opacity=".5"/>
-              <rect x="3" y="0" width="7" height="5" rx="1" fill="currentColor" opacity=".7"/>
-              <rect x="2" y="7.5" width="10" height="5.5" rx="1" fill="currentColor" opacity=".7"/>
-            </svg>
-            บันทึกและใช้งาน
-          </button>
-        </div>
-
-      </div><!-- /.map-popup-ctrl-col -->
-    </div><!-- /.map-popup-body -->
   </div><!-- /.map-popup-card -->
 </div><!-- /#map-popup-overlay -->
+
+<!-- ═══════════════════════════════════════════════════════
+     FIELD EDITOR PRO (#mep-overlay) — เครื่องมือวาดสนามใหม่
+═══════════════════════════════════════════════════════ -->
+<div id="mep-overlay" class="mep-overlay" style="display:none">
+  <div class="mep-modal">
+
+    <!-- Header -->
+    <div class="mep-hd">
+      <span class="mep-hd-title">✏️ วาดสนาม <span class="mep-hd-sub">Field Editor Pro</span></span>
+      <div style="flex:1"></div>
+      <button class="mep-tb-btn" id="mep-undo" onclick="MapEditorPro.undo()" title="ย้อนกลับ (Ctrl+Z)">↶</button>
+      <button class="mep-tb-btn" id="mep-redo" onclick="MapEditorPro.redo()" title="ทำซ้ำ (Ctrl+Y)">↷</button>
+      <button class="mep-hd-close" onclick="MapEditorPro.close()" title="ปิด">✕</button>
+    </div>
+
+    <!-- Top toolbar -->
+    <div class="mep-toolbar">
+      <span class="mep-tb-lbl">ขนาดสนาม</span>
+      <input id="mep-field-w" type="number" class="mep-tb-num" value="240" min="30" max="3000" step="10" onchange="MapEditorPro.applyFieldSize()">
+      <span class="mep-tb-x">×</span>
+      <input id="mep-field-h" type="number" class="mep-tb-num" value="120" min="30" max="3000" step="10" onchange="MapEditorPro.applyFieldSize()">
+      <span class="mep-tb-lbl">cm</span>
+      <span class="mep-tb-sep"></span>
+      <button class="mep-tb-btn" id="mep-zoom-out" onclick="MapEditorPro.zoomOut()" title="ซูมออก">−</button>
+      <span class="mep-tb-zoom" id="mep-zoom-val">100%</span>
+      <button class="mep-tb-btn" id="mep-zoom-in" onclick="MapEditorPro.zoomIn()" title="ซูมเข้า">+</button>
+      <button class="mep-tb-btn" onclick="MapEditorPro.zoomFit()" title="พอดีจอ">⤢</button>
+      <button class="mep-tb-btn mep-toggle on" id="mep-grid-toggle" onclick="MapEditorPro.toggleGrid()" title="ตาราง">▦ Grid</button>
+      <select id="mep-snap" class="mep-tb-sel" onchange="MapEditorPro.setSnap(this.value)" title="ระยะสแน็ป">
+        <option value="0.5" selected>Snap ½</option>
+        <option value="0.25">Snap ¼</option>
+        <option value="0">Snap ปิด</option>
+      </select>
+      <div style="flex:1"></div>
+      <button class="mep-tb-btn" id="mep-new" onclick="MapEditorPro.newMap()" title="สนามใหม่">＋ ใหม่</button>
+      <button class="mep-tb-btn" onclick="MapEditorPro.importJSON()">Import</button>
+      <button class="mep-tb-btn" onclick="MapEditorPro.exportJSON()">Export</button>
+      <button class="mep-tb-save" onclick="MapEditorPro.save()">💾 บันทึก</button>
+    </div>
+
+    <!-- Body -->
+    <div class="mep-body">
+      <!-- Tool rail -->
+      <div class="mep-rail">
+        <button class="mep-tool on" data-tool="select"     onclick="MapEditorPro.setTool('select')"     title="เลือก/ย้าย (V)">✋</button>
+        <button class="mep-tool"    data-tool="pen"        onclick="MapEditorPro.setTool('pen')"        title="วาดอิสระ Pen (B)">🖊️</button>
+        <button class="mep-tool"    data-tool="line"       onclick="MapEditorPro.setTool('line')"       title="เส้น polyline (L)">✏️</button>
+        <button class="mep-tool"    data-tool="wall"       onclick="MapEditorPro.setTool('wall')"       title="กำแพง (W)">🧱</button>
+        <button class="mep-tool"    data-tool="zone"       onclick="MapEditorPro.setTool('zone')"       title="โซนสี่เหลี่ยม (Z)">🎨</button>
+        <button class="mep-tool"    data-tool="ellipse"    onclick="MapEditorPro.setTool('ellipse')"    title="โซนวงรี (I)">🔵</button>
+        <button class="mep-tool"    data-tool="obstacle"   onclick="MapEditorPro.setTool('obstacle')"   title="สิ่งกีดขวาง (O)">📦</button>
+        <button class="mep-tool"    data-tool="checkpoint" onclick="MapEditorPro.setTool('checkpoint')" title="จุดเช็คพอยต์ (C)">🎯</button>
+        <button class="mep-tool"    data-tool="erase"      onclick="MapEditorPro.setTool('erase')"      title="ยางลบ (E)">🧽</button>
+        <button class="mep-tool"    data-tool="start"      onclick="MapEditorPro.setTool('start')"      title="จุดเริ่มหุ่น (S)">🏁</button>
+      </div>
+
+      <!-- Canvas -->
+      <div class="mep-canvas-wrap" id="mep-canvas-wrap">
+        <canvas id="mep-canvas"></canvas>
+      </div>
+
+      <!-- Right panel -->
+      <div class="mep-panel">
+        <label class="mep-p-lbl">ชื่อสนาม</label>
+        <input id="mep-name" class="mep-p-input" type="text" placeholder="สนามของฉัน" maxlength="40">
+
+        <label class="mep-p-lbl">เทมเพลตเส้น (สนามหุ่นเร็ว)</label>
+        <div class="mep-preset-row">
+          <button class="mep-preset-btn" onclick="MapEditorPro.addPreset('oval')">⬭ วงรี</button>
+          <button class="mep-preset-btn" onclick="MapEditorPro.addPreset('fig8')">∞ เลข 8</button>
+          <button class="mep-preset-btn" onclick="MapEditorPro.addPreset('s')">∿ ตัว S</button>
+          <button class="mep-preset-btn" onclick="MapEditorPro.addPreset('zig')">⋁ ซิกแซก</button>
+        </div>
+        <div class="mep-p-divider"></div>
+
+        <!-- contextual tool options -->
+        <div data-toolopt="zone" style="display:none">
+          <label class="mep-p-lbl">ประเภทโซน</label>
+          <select id="mep-zone-type" class="mep-p-input" onchange="MapEditorPro.setZoneType(this.value)">
+            <option value="zone">ทั่วไป (เขียว)</option>
+            <option value="start">จุดเริ่ม (น้ำเงิน)</option>
+            <option value="finish">เส้นชัย (เขียวสด)</option>
+            <option value="danger">อันตราย (แดง)</option>
+            <option value="checkpoint">Checkpoint (ม่วง)</option>
+            <option value="bonus">โบนัส (เหลือง)</option>
+          </select>
+        </div>
+        <div data-toolopt="pen,line,wall" style="display:none">
+          <label class="mep-p-lbl">สีเส้น · ความหนา</label>
+          <div class="mep-row">
+            <input type="color" value="#111111" class="mep-color" onchange="MapEditorPro.setLineColor(this.value)">
+            <input type="range" min="0.03" max="0.3" step="0.01" value="0.07" class="mep-range" oninput="MapEditorPro.setLineWidth(this.value)" title="ความหนา">
+          </div>
+        </div>
+        <div data-toolopt="pen,line" style="display:none">
+          <label class="mep-ref-lockrow" style="margin:4px 0 8px"><input type="checkbox" id="mep-line-smooth" checked onchange="MapEditorPro.setLineSmooth(this.checked)"> เส้นโค้งเนียน (สนามหุ่นเร็ว)</label>
+        </div>
+        <div data-toolopt="pen" style="display:none">
+          <label class="mep-p-lbl">ความเรียบ</label>
+          <input type="range" min="0.02" max="0.25" step="0.01" value="0.08" class="mep-range" style="width:100%" oninput="MapEditorPro.setSmoothing(this.value)">
+          <div class="mep-p-hint">ลากเพื่อวาดเส้นอิสระ · ปล่อยเมาส์ = จบ · Esc = ยกเลิก</div>
+        </div>
+        <div data-toolopt="line,wall" style="display:none">
+          <div class="mep-p-hint">คลิกวางจุด · คลิกขวา/Enter = จบเส้น · Esc = ยกเลิก</div>
+        </div>
+        <div data-toolopt="start" style="display:none">
+          <label class="mep-p-lbl">ทิศหุ่น</label>
+          <div class="mep-dir-row">
+            <button class="mep-dir-btn on" data-dir="0"   onclick="MapEditorPro.setStartDir(0)">→</button>
+            <button class="mep-dir-btn"    data-dir="90"  onclick="MapEditorPro.setStartDir(90)">↓</button>
+            <button class="mep-dir-btn"    data-dir="180" onclick="MapEditorPro.setStartDir(180)">←</button>
+            <button class="mep-dir-btn"    data-dir="270" onclick="MapEditorPro.setStartDir(270)">↑</button>
+          </div>
+        </div>
+
+        <div class="mep-p-divider"></div>
+        <label class="mep-p-lbl">คุณสมบัติ</label>
+        <div id="mep-props"><div class="mep-props-empty">เลือกวัตถุเพื่อแก้ไข</div></div>
+
+        <div class="mep-p-divider"></div>
+        <label class="mep-p-lbl">ภาพอ้างอิง</label>
+        <button class="mep-ref-upload" onclick="MapEditorPro.loadRefImage()">📷 อัปโหลดภาพสนาม</button>
+        <div id="mep-ref-empty" class="mep-p-hint">วางภาพถ่ายสนามจริง → วาดทับ → ลบภาพ</div>
+        <div id="mep-ref-controls" style="display:none">
+          <div class="mep-row" style="margin-top:8px">
+            <span class="mep-p-hint" style="margin:0">จาง</span>
+            <input id="mep-ref-opacity" type="range" min="0.1" max="1" step="0.05" value="0.45" class="mep-range" style="flex:1" oninput="MapEditorPro.setRefOpacity(this.value)">
+          </div>
+          <label class="mep-ref-lockrow"><input id="mep-ref-lock" type="checkbox" onchange="MapEditorPro.toggleRefLock()"> ล็อกภาพ (กันขยับ)</label>
+          <div class="mep-row" style="margin-top:6px">
+            <button class="mep-ref-btn" onclick="MapEditorPro.fitRef()">พอดีสนาม</button>
+            <button class="mep-ref-btn danger" onclick="MapEditorPro.removeRef()">ลบภาพ</button>
+          </div>
+        </div>
+
+        <div class="mep-p-divider"></div>
+        <label class="mep-p-lbl">เลเยอร์</label>
+        <div class="mep-layers">
+          <div class="mep-layer" id="mep-layer-line"   onclick="MapEditorPro.toggleLayer('line')"><span class="mep-layer-ic" id="mep-layer-ic-line">👁</span> เส้น</div>
+          <div class="mep-layer" id="mep-layer-wall"   onclick="MapEditorPro.toggleLayer('wall')"><span class="mep-layer-ic" id="mep-layer-ic-wall">👁</span> กำแพง</div>
+          <div class="mep-layer" id="mep-layer-zone"   onclick="MapEditorPro.toggleLayer('zone')"><span class="mep-layer-ic" id="mep-layer-ic-zone">👁</span> โซน</div>
+          <div class="mep-layer" id="mep-layer-target" onclick="MapEditorPro.toggleLayer('target')"><span class="mep-layer-ic" id="mep-layer-ic-target">👁</span> เช็คพอยต์</div>
+          <div class="mep-layer" id="mep-layer-ref"    onclick="MapEditorPro.toggleLayer('ref')" style="display:none"><span class="mep-layer-ic" id="mep-layer-ic-ref">👁</span> ภาพอ้างอิง</div>
+        </div>
+
+        <div class="mep-p-divider"></div>
+        <label class="mep-p-lbl">สนามที่บันทึก</label>
+        <div id="mep-saved" class="mep-saved-list"></div>
+      </div>
+    </div>
+
+    <!-- Status bar -->
+    <div class="mep-status">
+      <span id="mep-status-coord">x 0 · y 0 cm</span>
+      <span id="mep-status-cell">ช่อง 0, 0</span>
+      <div style="flex:1"></div>
+      <span id="mep-status-snap">snap: 0.5 ช่อง</span>
+    </div>
+
+  </div>
+</div><!-- /#mep-overlay -->
 
 <!-- ═══════════════════════════════════════════════════════
      ROBOT SELECTOR POPUP
@@ -1060,6 +1221,50 @@
           <path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         </svg>
       </button>
+    </div>
+
+    <!-- ── SECTION 0: Sim-to-Real Fidelity ── -->
+    <div class="rl-section">
+      <div class="rl-sec-hd">
+        <span class="rl-sec-label">SIM-TO-REAL FIDELITY</span>
+        <span class="rl-sec-hint">ระดับความสมจริง · IR noise · deadband · แบต</span>
+      </div>
+      <div class="rl-toggle-group">
+        <button id="rl-fid-ideal"       class="rl-toggle active" onclick="RealismSettings.setFidelity('ideal')">Ideal</button>
+        <button id="rl-fid-competition" class="rl-toggle"        onclick="RealismSettings.setFidelity('competition')">Competition</button>
+        <button id="rl-fid-realistic"   class="rl-toggle"        onclick="RealismSettings.setFidelity('realistic')">Realistic</button>
+      </div>
+      <div class="rl-bias-note" id="rl-fid-desc">ไร้ความรบกวน — เหมาะกับการเรียน logic</div>
+
+      <!-- Battery readout -->
+      <div class="rl-bias-row" style="margin-top:9px">
+        <span class="rl-bias-lbl">🔋 แบต</span>
+        <div style="flex:1;height:8px;background:rgba(255,255,255,.08);border-radius:6px;overflow:hidden">
+          <div id="rl-batt-bar" style="height:100%;width:100%;background:var(--green);transition:width .25s,background .25s"></div>
+        </div>
+        <span id="rl-batt-val" class="rl-bias-val">7.4V</span>
+      </div>
+
+      <!-- Calibration -->
+      <div class="rl-sec-hd" style="margin-top:12px">
+        <span class="rl-sec-label">CALIBRATION</span>
+        <span class="rl-sec-hint">วัดระยะหุ่นจริง (เดินตรง 2.0 วิ) → จูนซิมให้ตรง</span>
+      </div>
+      <div class="rl-bias-row">
+        <span class="rl-bias-lbl">40%</span>
+        <input id="rl-cal-40" type="number" min="0" step="1" placeholder="cm"
+               style="flex:1;min-width:0;background:rgba(255,255,255,.06);border:1px solid var(--bd,#333);border-radius:6px;color:var(--fg,#eee);padding:4px 7px;font-size:12px">
+        <span class="rl-bias-lbl">70%</span>
+        <input id="rl-cal-70" type="number" min="0" step="1" placeholder="cm"
+               style="flex:1;min-width:0;background:rgba(255,255,255,.06);border:1px solid var(--bd,#333);border-radius:6px;color:var(--fg,#eee);padding:4px 7px;font-size:12px">
+        <span class="rl-bias-lbl">100%</span>
+        <input id="rl-cal-100" type="number" min="0" step="1" placeholder="cm"
+               style="flex:1;min-width:0;background:rgba(255,255,255,.06);border:1px solid var(--bd,#333);border-radius:6px;color:var(--fg,#eee);padding:4px 7px;font-size:12px">
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:7px">
+        <button class="rl-btn-done" style="flex:0 0 auto;padding:5px 12px" onclick="RealismSettings.runCalibration()">📏 Calibrate</button>
+        <div id="rl-cal-result" class="rl-bias-note" style="flex:1;margin:0">กรอกระยะที่วัดได้แล้วกด Calibrate</div>
+      </div>
     </div>
 
     <!-- ── SECTION 1: Motor Jitter ── -->
@@ -1165,11 +1370,12 @@
           <span class="rdes-panel-label">SENSOR PLACEMENT</span>
           <span class="rdes-canvas-hint">คลิก=เพิ่ม &nbsp;·&nbsp; ลาก=ย้าย &nbsp;·&nbsp; คลิกขวา=ลบ</span>
         </div>
+        <div id="rdes-kind-palette" class="rdes-kind-palette"></div>
         <canvas id="rdes-canvas" width="370" height="310"></canvas>
         <div class="rdes-sensor-panel">
           <div class="rdes-sensor-hdr">
-            <span class="rdes-panel-label">LINE SENSORS</span>
-            <button class="rdes-add-sensor-btn" onclick="RobotDesigner.addSensor()">+ เพิ่ม Sensor</button>
+            <span class="rdes-panel-label">SENSORS</span>
+            <button class="rdes-add-sensor-btn" onclick="RobotDesigner.addSensor()">+ เพิ่มชนิดที่เลือก</button>
           </div>
           <div id="rdes-sensor-list" class="rdes-sensor-list"></div>
         </div>
@@ -1236,14 +1442,9 @@
         </div>
 
         <div class="rdes-divider"></div>
-        <div class="rdes-panel-label" style="margin-bottom:8px">TOF DISTANCE SENSORS</div>
-
-        <div class="rdes-tof-grid">
-          <label class="rdes-tof-lbl"><input id="rdes-tof-front" type="checkbox" class="rdes-chk"> 🔼 หน้า</label>
-          <label class="rdes-tof-lbl"><input id="rdes-tof-back"  type="checkbox" class="rdes-chk"> 🔽 หลัง</label>
-          <label class="rdes-tof-lbl"><input id="rdes-tof-left"  type="checkbox" class="rdes-chk"> ◀ ซ้าย</label>
-          <label class="rdes-tof-lbl"><input id="rdes-tof-right" type="checkbox" class="rdes-chk"> ▶ ขวา</label>
-        </div>
+        <div class="rdes-panel-label" style="margin-bottom:8px">จำนวนล้อ</div>
+        <div id="rdes-wheel-toggle" class="rdes-wheel-toggle"></div>
+        <div class="rdes-hint-sm">Sonar / สี ตั้งตำแหน่ง+ทิศได้ในช่อง SENSOR PLACEMENT (เลือกชนิดด้านบน canvas)</div>
 
         <!-- Action buttons -->
         <div class="rdes-actions">

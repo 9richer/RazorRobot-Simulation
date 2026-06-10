@@ -10,6 +10,7 @@ const FOLDER_MAPS = [
   {
     key:      'mapimg_qbd',
     name:     'QBD Challenge',
+    category: 'mission',
     path:     'maps/qbd_field.jpg',
     realW:    120,          // ความกว้างสนามจริง (cm)
     realH:    120,          // ความสูงสนามจริง (cm)
@@ -47,9 +48,74 @@ const FOLDER_MAPS = [
       ],
     },
   },
+
+  // ── สนามเบสิก ─────────────────────────────────────────────
+
+  {
+    key:      'mapimg_athletics',
+    name:     'Athletics Track',
+    category: 'basic',
+    path:     'maps/Athletics-280x160cm.png',
+    realW:    280,
+    realH:    160,
+    startX:   6.4,           // START มุมขวาล่าง (กริด 7×4)
+    startY:   3.4,
+    startDir: Math.PI,       // หน้าซ้าย
+  },
+
+  {
+    key:      'mapimg_ks_basic',
+    name:     'KS Robot Arena',
+    category: 'basic',
+    path:     'maps/Robot120x240cm.png',
+    realW:    240,
+    realH:    120,
+    startX:   0.3,           // START มุมซ้ายล่าง
+    startY:   3.5,
+    startDir: -Math.PI / 2,  // หน้าขึ้น
+  },
+
+  {
+    key:      'mapimg_ks_color',
+    name:     'KS Robot Arena (สี)',
+    category: 'basic',
+    path:     'maps/ระดับสูง120x240.jpg',
+    realW:    240,
+    realH:    120,
+    startX:   0.3,
+    startY:   3.5,
+    startDir: -Math.PI / 2,
+  },
 ];
 
-/** ค้นหาด้วย key เร็ว (ใช้ภายใน app.js) */
+/* ════════════════════════════════════════════════════════════
+ *  วิธีผูก "กติกา" เข้ากับสนาม (generic ผ่าน RuleRegistry)
+ *  ────────────────────────────────────────────────────────────
+ *  ใส่ field `rule` = id ที่ลงทะเบียนไว้ (ดู RuleRegistry.list())
+ *  แล้วใส่ config ใน `ruleConfig`
+ *
+ *  ตัวอย่าง: สนามวิ่งจับเวลา ใช้กติกา RaceRule
+ *
+ *  {
+ *    key:'race_demo', name:'Sprint Demo', category:'mission',
+ *    path:'maps/Robot120x240cm.png', realW:240, realH:120,
+ *    startX:0.3, startY:3.5, startDir:-Math.PI/2,
+ *    rule:'race_timetrial',
+ *    ruleConfig:{
+ *      checkpoints:[
+ *        { id:'c1', x:2, y:3, r:0.4 },
+ *        { id:'c2', x:5, y:1, r:0.4 },
+ *        { id:'c3', x:7, y:3 ,r:0.4 },
+ *      ],
+ *      finish:{ id:'fin', x:7.5, y:0, w:0.5, h:1 },
+ *      basePerCheckpoint:100, finishBonus:300,
+ *      timeBonus:[ {sec:15,pts:1000}, {sec:30,pts:500} ],
+ *    },
+ *  },
+ *
+ *  หมายเหตุ: QBD ยังใช้ field `qbdCampaign` แบบเดิมได้ (backward compatible)
+ *  — โค้ดอ่าน `ruleConfig || qbdCampaign` ให้อัตโนมัติ
+ * ════════════════════════════════════════════════════════════ */
 const FOLDER_MAP_ENTRIES = {};
 
 function loadFolderMaps() {

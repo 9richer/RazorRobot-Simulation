@@ -121,6 +121,12 @@ class Executor {
     this.funcs        = {};
     this.global       = new Env();
 
+    // Calibrate gyro = ยึดทิศตอนวางหุ่นยนต์ เป็น 0° reference สำหรับ razorMove
+    if (this.sim.gyroZero) this.sim.gyroZero();
+
+    // Sim-to-Real: รีเซ็ตแบตเต็ม + reseed RNG ทุกครั้งที่ Run → noise/แบต เกิดซ้ำได้ (deterministic)
+    if (typeof RealismModel !== 'undefined') RealismModel.resetRun();
+
     // Load Arduino constants
     for (const [k, v] of Object.entries(ARDUINO_GLOBALS)) this.global.define(k, v);
 
@@ -543,6 +549,34 @@ class Executor {
         await sim.sleep(sim._robotConfig?.gyroTurnBrakeMs ?? 120);
       },
 
+      // ── RAZORS3: PID Move (gyro auto-zero ตอนกด Run) ─────────
+      //   args: dir, angle, spd, timeMs, kp, ki, kd, rampUp, rampDown, startSpeed
+      //   rampUp/rampDown = soft start–stop (ms) | rampUp=rampDown=0 → ความเร็วคงที่
+      /** แบบแรก: ทิศจาก dropdown (0°/90°/180°/270°/45°/135°/225°/315°) */
+      async razorMoveDir([dir=1,angle=0,spd=60,timeMs=1000,kp=1.2,ki=0,kd=0.1,rampUp=0,rampDown=0,startSpeed=30]) {
+        await self._razorMoveSimple(+dir,+angle,+spd,+timeMs,+kp,+ki,+kd,+rampUp,+rampDown,+startSpeed);
+      },
+      /** แบบ lv': ทิศเป็นค่าตัวเลขพิมพ์/เสียบได้ */
+      async razorMoveVal([dir=1,angle=0,spd=60,timeMs=1000,kp=1.2,ki=0,kd=0.1,rampUp=0,rampDown=0,startSpeed=30]) {
+        await self._razorMoveSimple(+dir,+angle,+spd,+timeMs,+kp,+ki,+kd,+rampUp,+rampDown,+startSpeed);
+      },
+
+      // ── RAZORS3: หมุน — spin in place, NO PID ─────────────────
+      async razorTurnDir([dir=1,angle=0,maxSpd=80,minSpd=30,stopAt=3,timeMs=2000]) {
+        await self._razorTurn(+dir,+angle,+maxSpd,+minSpd,+stopAt,+timeMs);
+      },
+      async razorTurnVal([dir=1,angle=0,maxSpd=80,minSpd=30,stopAt=3,timeMs=2000]) {
+        await self._razorTurn(+dir,+angle,+maxSpd,+minSpd,+stopAt,+timeMs);
+      },
+
+      // ── RAZORS3: ดิฟ — Differential Drive ────────────────────
+      async razorDiffDir([dir=1,angle=0,maxSpd=80,minSpd=0,stopAt=3,timeMs=2000]) {
+        await self._razorDiff(+dir,+angle,+maxSpd,+minSpd,+stopAt,+timeMs);
+      },
+      async razorDiffVal([dir=1,angle=0,maxSpd=80,minSpd=0,stopAt=3,timeMs=2000]) {
+        await self._razorDiff(+dir,+angle,+maxSpd,+minSpd,+stopAt,+timeMs);
+      },
+
       // ── TOF / Ultrasonic Distance Sensors ─────────────────
       /** ระยะหน้า (cm) */
       tofFront()           { return sim.tofFront(); },
@@ -613,5 +647,148 @@ class Executor {
     }
 
     return builtins;
+  }
+
+  // ── RAZORS3 PID Move helper ────────────────────────────────
+  // dir:         +1=เดินหน้า, -1=ถอยหลัง
+  // targetAngle: มุมที่ต้อง lock (องศา) อิงจาก gyroZero ตอน Run
+  // spd:         ความเร็ว 0-100
+  // timeMs:      เวลารวม (ms)
+  // kp/ki/kd:    PID gain
+  async _razorMoveSimple(dir, targetAngle, spd, timeMs, kp, ki, kd,
+                         rampUp = 0, rampDown = 0, startSpeed = 30) {
+    const sim = this.sim;
+    const startMs = sim._simMs;
+    let integral = 0, prevErr = 0;
+
+    while ((sim._simMs - startMs) < timeMs) {
+      const elapsed = sim._simMs - startMs;
+      const remain  = timeMs - elapsed;
+
+      // ── PID correction (เหมือนเดิม) ──
+      const err   = sim.gyroRead() - targetAngle;
+      integral    = Math.max(-50, Math.min(50, integral + err * 0.01));
+      const deriv = (err - prevErr) / 0.01;
+      const corr  = kp * err + ki * integral + kd * deriv;
+      prevErr = err;
+
+      // ── base speed + soft start/stop (พอร์ตจากเฟิร์มแวร์ MOVE) ──
+      //   เร่ง : startSpeed → spd ภายใน rampUp ms แรก
+      //   ชะลอ : spd → 10 ภายใน rampDown ms สุดท้าย
+      //   rampUp=rampDown=0 → base=spd ตลอด (เหมือนเดิมเป๊ะ)
+      let base = spd;
+      if (rampUp > 0 && elapsed < rampUp) {
+        base = startSpeed + (spd - startSpeed) * (elapsed / rampUp);
+      }
+      if (rampDown > 0 && remain < rampDown && remain > 0) {
+        const rd = Math.max(0, Math.min(1, remain / rampDown));
+        base = 10 + (spd - 10) * rd;
+      }
+
+      // M1=ซ้าย, M2=ขวา
+      // err>0 = เบี้ยวขวา → corr>0 → ซ้ายช้า, ขวาเร็ว → แก้กลับซ้าย
+      sim.setMotors(
+        Math.max(-100, Math.min(100, dir * base - corr)),
+        Math.max(-100, Math.min(100, dir * base + corr))
+      );
+      await sim.sleep(10);
+    }
+    sim.setMotors(0, 0);
+  }
+
+  /**
+   * หมุนในที่ (spin in place) ไปทิศเป้าหมาย — ไม่มี PID
+   * พอร์ตจากบอร์ดจริง razor_s4: spinTo_F / spinTo_B
+   *
+   * ล้อสองข้างหมุนสวนกัน ±speed (pivot อยู่กับที่)
+   * ความเร็วชะลอแบบ Proportional Remaining Angle:
+   *   ratio = |err| / startErr → speed = minSpd + (maxSpd-minSpd)*ratio
+   *   ยิ่งใกล้เป้า → ยิ่งช้า → ถึง stopAt แล้วหยุดทันที (ไม่มี loop แก้กลับ)
+   * dir≥0: หน้าชี้เป้า | dir<0: หลังชี้เป้า (shift target +180°)
+   * ถ้าเริ่มต้นอยู่ในกรอบ stopAt อยู่แล้ว → ไม่ขยับ
+   */
+  async _razorTurn(dir, targetAngle, maxSpd, minSpd, stopAt, timeoutMs) {
+    const sim = this.sim;
+    const norm = a => { while (a > 180) a -= 360; while (a < -180) a += 360; return a; };
+    const target = (dir >= 0) ? targetAngle : targetAngle + 180;
+
+    const startErr = Math.abs(norm(sim.gyroRead() - target));
+    if (startErr < stopAt) { sim.setMotors(0, 0); return; }
+
+    const startMs = sim._simMs;
+
+    while ((sim._simMs - startMs) < timeoutMs) {
+      const err = norm(sim.gyroRead() - target);
+      if (Math.abs(err) < stopAt) break;
+
+      // ความเร็วแปรผันตามสัดส่วนมุมที่เหลือ (อิง startErr เหมือนเฟิร์มแวร์)
+      const ratio = Math.min(Math.abs(err) / Math.max(startErr, 1), 1);
+      let spd = Math.round(minSpd + (maxSpd - minSpd) * ratio);
+      spd = Math.max(minSpd, Math.min(maxSpd, spd));
+
+      if (err > 0) {
+        // gyro สูงเกิน → หมุนซ้าย (counterclockwise): M1 ถอย M2 หน้า
+        sim.setMotors(-spd, spd);
+      } else {
+        // gyro ต่ำเกิน → หมุนขวา (clockwise): M1 หน้า M2 ถอย
+        sim.setMotors(spd, -spd);
+      }
+      await sim.sleep(10);
+    }
+    sim.setMotors(0, 0);
+  }
+
+  /**
+   * ดิฟ — Differential pivot ล็อคทิศ (ไม่มี PID)
+   * พอร์ตจากบอร์ดจริง razor_s4: TurnF_S (ดิฟหน้า) / TurnB_S (ดิฟหลัง)
+   *
+   * ความเร็วชะลอแบบ Proportional Remaining Angle:
+   *   ratio = |err| / startErr  → speed = minSpd + (maxSpd-minSpd)*ratio
+   *   ยิ่งใกล้เป้า → ยิ่งช้า → ถึง stopAt แล้วหยุดทันที (ไม่มี loop แก้กลับ)
+   * ล้อนำดัน = speed, ล้อใน "แตะ" ±10 เพื่อ pivot:
+   *   dir≥0 (หน้า): ล้อนำเดินหน้า  ล้อในถอยเบา -10
+   *   dir<0 (หลัง): ล้อนำถอย      ล้อในเดินหน้าเบา +10
+   * ถ้าเริ่มต้นอยู่ในกรอบ stopAt อยู่แล้ว → ไม่ขยับ
+   */
+  async _razorDiff(dir, targetAngle, maxSpd, minSpd, stopAt, timeoutMs) {
+    const sim = this.sim;
+    const norm = a => { while (a > 180) a -= 360; while (a < -180) a += 360; return a; };
+
+    // มุมที่ต้องหมุนทั้งหมดตอนเริ่ม (ใช้เป็นตัวหารของ ratio)
+    const startErr = Math.abs(norm(sim.gyroRead() - targetAngle));
+    if (startErr < stopAt) { sim.setMotors(0, 0); return; }
+
+    const startMs = sim._simMs;
+    const fwd = (dir >= 0);   // true = ดิฟหน้า(F) | false = ดิฟหลัง(B)
+
+    while ((sim._simMs - startMs) < timeoutMs) {
+      const err       = norm(sim.gyroRead() - targetAngle);
+      const remaining = Math.abs(err);
+      if (remaining < stopAt) break;
+
+      // ความเร็วแปรผันตามสัดส่วนมุมที่เหลือ (อิง startErr เหมือนเฟิร์มแวร์)
+      const ratio = Math.min(remaining / Math.max(startErr, 1), 1);
+      let speed = Math.round(minSpd + (maxSpd - minSpd) * ratio);
+      speed = Math.max(minSpd, Math.min(maxSpd, speed));
+
+      // err<0 → gyro ต่ำกว่าเป้า → ต้องเพิ่มมุม (หมุนแบบ setMotors(+L,−R))
+      const needInc = (err < 0);
+
+      let mL, mR;
+      if (fwd) {                              // ดิฟหน้า: ล้อนำเดินหน้า, ล้อในแตะถอย -10
+        if (needInc) { mL = speed; mR = -10;   }
+        else         { mL = -10;   mR = speed; }
+      } else {                                // ดิฟหลัง: ล้อนำถอย, ล้อในแตะหน้า +10
+        if (needInc) { mL = 10;     mR = -speed; }
+        else         { mL = -speed; mR = 10;     }
+      }
+
+      sim.setMotors(
+        Math.max(-100, Math.min(100, mL)),
+        Math.max(-100, Math.min(100, mR))
+      );
+      await sim.sleep(10);
+    }
+    sim.setMotors(0, 0);
   }
 }

@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  width: 100vw;
+  height: 100vh;
+  background: #000;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Segoe UI', sans-serif;
+}
+
+/* พื้นหลัง circuit board */
+.bg {
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 50%, #020d1f 0%, #000 100%);
+}
+
+/* grid lines */
+.bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(0,120,255,0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,120,255,0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+  animation: gridMove 8s linear infinite;
+}
+
+@keyframes gridMove {
+  0%   { transform: translateY(0); }
+  100% { transform: translateY(40px); }
+}
+
+/* scanning line */
+.scan {
+  position: fixed;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    rgba(0,140,255,0.6) 30%,
+    rgba(100,200,255,1) 50%,
+    rgba(0,140,255,0.6) 70%,
+    transparent 100%);
+  animation: scan 3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes scan {
+  0%   { top: -2px; opacity: 0; }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+
+/* container หลัก */
+.container {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  animation: fadeIn 0.5s ease-out forwards;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.92) translateY(12px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* โลโก้ */
+.logo-wrap {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* วงแสงรอบโลโก้ */
+.logo-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -20px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0,120,255,0.15) 0%, transparent 70%);
+  animation: pulse 2.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { transform: scale(1);   opacity: 0.6; }
+  50%       { transform: scale(1.1); opacity: 1; }
+}
+
+.logo {
+  width: 240px;
+  height: 240px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 30px rgba(0, 140, 255, 0.5))
+          drop-shadow(0 0 60px rgba(0, 80, 200, 0.3));
+  animation: logoFloat 3s ease-in-out infinite;
+}
+
+@keyframes logoFloat {
+  0%, 100% { transform: translateY(0px); }
+  50%       { transform: translateY(-6px); }
+}
+
+/* ชื่อโปรแกรม */
+.title {
+  margin-top: -6px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: #e8f4ff;
+  text-shadow: 0 0 18px rgba(0,140,255,0.55);
+}
+.title .accent { color: #38bdf8; }
+.subtitle {
+  margin-top: 4px;
+  font-size: 12px;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  color: rgba(100, 180, 255, 0.55);
+}
+
+/* loading bar */
+.bar-wrap {
+  width: 280px;
+  margin-top: 26px;
+}
+
+.bar-track {
+  width: 100%;
+  height: 3px;
+  background: rgba(0,80,180,0.2);
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+}
+
+.bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #0066ff, #38bdf8, #0066ff);
+  background-size: 200% 100%;
+  border-radius: 2px;
+  animation:
+    barGrow 2.4s cubic-bezier(0.4, 0, 0.2, 1) forwards,
+    shimmer 1.2s linear infinite;
+}
+
+@keyframes barGrow {
+  0%   { width: 0%; }
+  60%  { width: 80%; }
+  90%  { width: 95%; }
+  100% { width: 100%; }
+}
+
+@keyframes shimmer {
+  0%   { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+
+/* status text */
+.status {
+  margin-top: 14px;
+  font-size: 12px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: rgba(100, 180, 255, 0.7);
+  font-weight: 400;
+  animation: blink 1.8s ease-in-out infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 0.5; }
+  50%       { opacity: 1; }
+}
+
+/* version */
+.version {
+  position: fixed;
+  bottom: 20px;
+  right: 24px;
+  font-size: 11px;
+  color: rgba(60, 120, 200, 0.4);
+  letter-spacing: 1px;
+}
+
+/* corner decorations */
+.corner {
+  position: fixed;
+  width: 40px;
+  height: 40px;
+  opacity: 0.3;
+}
+.corner.tl { top: 20px; left: 20px;
+  border-top: 1px solid #38bdf8; border-left: 1px solid #38bdf8; }
+.corner.tr { top: 20px; right: 20px;
+  border-top: 1px solid #38bdf8; border-right: 1px solid #38bdf8; }
+.corner.bl { bottom: 20px; left: 20px;
+  border-bottom: 1px solid #38bdf8; border-left: 1px solid #38bdf8; }
+.corner.br { bottom: 20px; right: 20px;
+  border-bottom: 1px solid #38bdf8; border-right: 1px solid #38bdf8; }
+
+/* particles */
+.particles { position: fixed; inset: 0; pointer-events: none; }
+.p {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  background: #38bdf8;
+  border-radius: 50%;
+  opacity: 0;
+  animation: floatUp var(--d,4s) var(--delay,0s) ease-in infinite;
+}
+
+@keyframes floatUp {
+  0%   { opacity: 0;   transform: translateY(0) scale(0); }
+  20%  { opacity: 0.8; transform: translateY(-20px) scale(1); }
+  100% { opacity: 0;   transform: translateY(-120px) scale(0.5); }
+}
+</style>
+</head>
+<body>
+
+<div class="bg"></div>
+<div class="scan"></div>
+
+<!-- corner decorations -->
+<div class="corner tl"></div>
+<div class="corner tr"></div>
+<div class="corner bl"></div>
+<div class="corner br"></div>
+
+<!-- particles -->
+<div class="particles" id="particles"></div>
+
+<div class="container">
+  <div class="logo-wrap">
+    <img class="logo" src="assets/logo.png" alt="RazorRobot">
+  </div>
+  <div class="title">RAZOR<span class="accent">ROBOT</span></div>
+  <div class="subtitle">Simulator</div>
+  <div class="bar-wrap">
+    <div class="bar-track">
+      <div class="bar-fill"></div>
+    </div>
+  </div>
+  <div class="status" id="status">กำลังเปิดโปรแกรม...</div>
+</div>
+
+<div class="version">RazorRobot Simulator v1.0</div>
+
+<script>
+// particles
+const container = document.getElementById('particles');
+for (let i = 0; i < 20; i++) {
+  const p = document.createElement('div');
+  p.className = 'p';
+  p.style.cssText = [
+    'left:' + (Math.random()*100) + '%',
+    'bottom:' + (Math.random()*30) + '%',
+    '--d:' + (3 + Math.random()*4) + 's',
+    '--delay:' + (Math.random()*4) + 's'
+  ].join(';');
+  container.appendChild(p);
+}
+
+// status messages
+const msgs = [
+  'กำลังเปิดโปรแกรม...',
+  'โหลด Simulation engine...',
+  'เตรียม 3D renderer + Physics...',
+  'โหลด maps & robots...',
+  'พร้อมแล้ว!'
+];
+let i = 0;
+const el = document.getElementById('status');
+const iv = setInterval(() => {
+  i++;
+  if (i < msgs.length) {
+    el.textContent = msgs[i];
+  } else {
+    clearInterval(iv);
+  }
+}, 540);
+</script>
+</body>
+</html>

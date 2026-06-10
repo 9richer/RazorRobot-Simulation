@@ -40,7 +40,9 @@ class RobotSim {
     this.ctx    = canvas.getContext('2d');
     this.COLS   = 8;   // 240 cm ÷ 30 cm/ช่อง
     this.ROWS   = 4;   // 120 cm ÷ 30 cm/ช่อง
-    this.CELL   = 72;  // px/ช่อง → canvas 576×288 px (2:1)
+    this.CELL   = 144; // px/ช่อง (render resolution) — เดิม 72, เพิ่มเป็น 2 เท่าเพื่อความคมชัด
+                       // หมายเหตุ: CELL เป็นสเกลการวาดภาพล้วน ๆ ไม่กระทบฟิสิกส์/เซนเซอร์
+                       // (Physics/Raycaster/World ทำงานในหน่วย cell, เซนเซอร์อ่านจากภาพต้นฉบับ)
     this.speedFactor = 5;
     this.mapName     = 'mapimg_qbd';
     this._track      = null;
@@ -88,9 +90,14 @@ class RobotSim {
     this._buildTrack(this.mapName);
     const t = this._track;
     // world.startX/Y มีความสำคัญกว่า (World format ใหม่จาก Map Editor V2)
+    // clamp ให้จุดเกิดอยู่ในสนามเสมอ (กันค่า startX/Y ที่เกินขอบกริด)
+    const _sp = this._clampSpawn(
+      this.world?.startX  ?? t?.startX  ?? 1.5,
+      this.world?.startY  ?? t?.startY  ?? this.ROWS / 2,
+    );
     this._state = {
-      x:   this.world?.startX  ?? t?.startX  ?? 1.5,
-      y:   this.world?.startY  ?? t?.startY  ?? this.ROWS / 2,
+      x:   _sp.x,
+      y:   _sp.y,
       dir: this.world?.startDir ?? t?.startDir ?? 0,
       m1: 0, m2: 0
     };
@@ -102,6 +109,16 @@ class RobotSim {
       this.world.obstacles = this.world.obstacles.filter(o => !o._kicked);
       this.world.resetMission();
     }
+  }
+
+  /** clamp พิกัดให้อยู่ในขอบสนามเสมอ (เผื่อรัศมีหุ่น) — ใช้ตอน reset/โหลดสนาม */
+  _clampSpawn(x, y) {
+    const m = 0.5; // margin (cell) ≈ รัศมีหุ่น กันตัวถังพ้นขอบ
+    const cols = this.COLS || 4, rows = this.ROWS || 4;
+    return {
+      x: Math.max(m, Math.min(cols - m, Number.isFinite(x) ? x : cols / 2)),
+      y: Math.max(m, Math.min(rows - m, Number.isFinite(y) ? y : rows / 2)),
+    };
   }
 
   _buildTrack(name) {
@@ -188,13 +205,22 @@ class RobotSim {
 
   analogRead(pin) {
     // ค้นหา pin จาก sensorSlots (รองรับจำนวน/ตำแหน่ง pin ที่ต่างกันตามหุ่น)
-    const PIN_MAP = { A0:14, A1:15, A2:16, A3:17, A4:18, A5:19, A6:20, A7:21 };
+    // รองรับ A0–A15 (สูงสุด 16 เซนเซอร์แสง — แบบ Arduino Mega)
+    const PIN_MAP = {
+      A0:14, A1:15, A2:16, A3:17, A4:18, A5:19, A6:20, A7:21,
+      A8:22, A9:23, A10:24, A11:25, A12:26, A13:27, A14:28, A15:29,
+    };
     const slots = this.sensorSlots;
     for (let i = 0; i < slots.length; i++) {
       const slotPin = typeof slots[i].pin === 'string' ? (PIN_MAP[slots[i].pin] ?? -1) : slots[i].pin;
-      if (slotPin === pin) return this._readSensor(i);
+      if (slotPin === pin) return this._irNoise(this._readSensor(i));
     }
     return 512;  // pin ที่ไม่ได้ผูกกับเซ็นเซอร์ → ค่ากลาง
+  }
+
+  /** Sim-to-Real: เพิ่ม noise/dropout ให้ค่าอ่าน IR ตามระดับ fidelity — no-op เมื่อ 'ideal' */
+  _irNoise(v) {
+    return (typeof RealismModel !== 'undefined') ? RealismModel.noisyIrActive(v) : v;
   }
 
   // ── Motor inference from pins ─────────────────────────────
@@ -498,6 +524,17 @@ class RobotSim {
   _advance(dtSec) {
     const s = this._state;
 
+    // ── Sim-to-Real: battery sag → ปรับ batteryFactor ก่อนคำนวณการเคลื่อนที่ ──
+    if (this.physics) {
+      if (typeof RealismModel !== 'undefined' && RealismModel.active.battery) {
+        const load = (Math.abs(s.m1) + Math.abs(s.m2)) / 200;  // 0..1
+        RealismModel.battery.drain(load, dtSec);
+        this.physics.batteryFactor = RealismModel.battery.factor();
+      } else {
+        this.physics.batteryFactor = 1;
+      }
+    }
+
     // ใช้ Physics engine ใหม่ (inertia + collision)
     if (this.physics) {
       this.physics.advance(s, dtSec);
@@ -522,7 +559,7 @@ class RobotSim {
     if (this.world) this.world.checkReach(s.x, s.y);
 
     // Campaign rules (QBD, future game modes)
-    if (typeof QBDCampaign !== 'undefined') QBDCampaign.tick(this, dtSec);
+    if (typeof RuleRegistry !== 'undefined') RuleRegistry.tick(this, dtSec);
 
     // บันทึก trail
     const last = this.trail[this.trail.length-1];
@@ -767,7 +804,7 @@ class RobotSim {
         _kickDir: dir,
       });
       const cube = this.world.obstacles[this.world.obstacles.length - 1];
-      if (typeof QBDCampaign !== 'undefined') QBDCampaign.onCubeSpawn(this, cube, dir);
+      if (typeof RuleRegistry !== 'undefined') RuleRegistry.onCubeSpawn(this, cube, dir);
     }
 
     // Flash animation
@@ -910,6 +947,11 @@ class RobotSim {
     const { ctx, CELL:C, COLS, ROWS } = this;
     const W = COLS*C, H = ROWS*C;
 
+    // ── คุณภาพการย่อ/ขยายภาพ — ตั้งทุกเฟรมเพราะการแก้ canvas.width รีเซ็ต ctx state ──
+    // ภาพสนามต้นฉบับความละเอียดสูง (เช่น 2362px) ถูกย่อลง canvas → high quality = คมขึ้น
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
     // Background
     ctx.fillStyle = '#f8f8f0';   // white "floor"
     ctx.fillRect(0,0,W,H);
@@ -952,7 +994,7 @@ class RobotSim {
     this._drawSensors(ctx, C);
 
     // Campaign overlay
-    if (typeof QBDCampaign !== 'undefined') QBDCampaign.drawOverlay(ctx, C, this);
+    if (typeof RuleRegistry !== 'undefined') RuleRegistry.drawOverlay(ctx, C, this);
 
     // Debug overlay (DebugPanel raycast viz)
     if (typeof debugPanel !== 'undefined') debugPanel.drawOverlay(ctx, C);
@@ -1121,6 +1163,7 @@ class RobotSim {
       ctx.drawImage(this._robotImage, -fwdPx/2, -sidPx/2, fwdPx, sidPx);
       this._drawWheel(ctx, fwdPx, -sidPx*0.5, m1);
       this._drawWheel(ctx, fwdPx,  sidPx*0.5, m2);
+      this._drawFrontMarker(ctx, fwdPx, sidPx);
       ctx.restore();
       return;
     }
@@ -1249,6 +1292,29 @@ class RobotSim {
     this._drawWheel(ctx, fwdPx, -sidPx*0.5, m1);
     this._drawWheel(ctx, fwdPx,  sidPx*0.5, m2);
 
+    this._drawFrontMarker(ctx, fwdPx, sidPx);
+
+    ctx.restore();
+  }
+
+  /** ลูกศรบอก "ด้านหน้า" — วาดในเฟรมที่หมุนตาม dir แล้ว (+X = หน้า) */
+  _drawFrontMarker(ctx, fwdPx, sidPx) {
+    const tip  = fwdPx/2 + Math.max(5, fwdPx*0.18);  // ปลายลูกศรพ้นขอบหน้า
+    const base = fwdPx/2 - 1;
+    const half = Math.min(sidPx*0.30, fwdPx*0.22);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(tip, 0);
+    ctx.lineTo(base, -half);
+    ctx.lineTo(base,  half);
+    ctx.closePath();
+    ctx.fillStyle   = '#22d3ee';            // cyan = หน้า
+    ctx.shadowColor = '#22d3ee';
+    ctx.shadowBlur  = 7;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth   = 1;
+    ctx.stroke();
     ctx.restore();
   }
 

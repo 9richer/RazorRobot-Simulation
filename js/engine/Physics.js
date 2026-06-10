@@ -33,6 +33,11 @@ class Physics {
     this._noiseL = 0;   // smoothed running noise left  [-1..1]
     this._noiseR = 0;   // smoothed running noise right [-1..1]
 
+    // ── Sim-to-Real fidelity hooks (ตั้งโดย RealismModel/RealismSettings) ──
+    //   default = 0 / 1 → ไม่เปลี่ยนพฤติกรรมเดิม (opt-in เท่านั้น)
+    this.MOTOR_DEADBAND = opts.motorDeadband ?? 0;  // PWM% ต่ำกว่านี้ล้อไม่หมุน (แรงเสียดทานสถิต)
+    this.batteryFactor  = 1;                         // 0..1 ตัวคูณความเร็วจากแรงดันแบต
+
     // ── Inertia parameters ─────────────────────────────────
     // 0 = ไม่มี lag, 1 = lag สูงสุด (ไม่เคลื่อน)
     this.LINEAR_INERTIA  = opts.linearInertia  ?? 0.04;  // ความเฉื่อยเชิงเส้น (ต่ำ=ตอบไว ระยะตรงเวลา)
@@ -69,8 +74,13 @@ class Physics {
     } else {
       this._noiseL = this._noiseR = 0;
     }
-    const v1 = (robot.m1 / 100) * this.MAX_SPD * this.MOTOR_BIAS_L * (1 + this.MOTOR_NOISE * this._noiseL);
-    const v2 = (robot.m2 / 100) * this.MAX_SPD * this.MOTOR_BIAS_R * (1 + this.MOTOR_NOISE * this._noiseR);
+    // deadband: PWM ต่ำกว่าเกณฑ์ → ล้อไม่หมุน (ใช้ RealismModel ถ้ามี, ไม่งั้น identity)
+    const _db = this.MOTOR_DEADBAND;
+    const _m1 = (_db > 0 && typeof RealismModel !== 'undefined') ? RealismModel.applyDeadband(robot.m1, _db) : robot.m1;
+    const _m2 = (_db > 0 && typeof RealismModel !== 'undefined') ? RealismModel.applyDeadband(robot.m2, _db) : robot.m2;
+    const _bf = this.batteryFactor;  // ตัวคูณความเร็วจากแบต (1 = เต็ม)
+    const v1 = (_m1 / 100) * this.MAX_SPD * _bf * this.MOTOR_BIAS_L * (1 + this.MOTOR_NOISE * this._noiseL);
+    const v2 = (_m2 / 100) * this.MAX_SPD * _bf * this.MOTOR_BIAS_R * (1 + this.MOTOR_NOISE * this._noiseR);
     const targetLinear  = (v1 + v2) / 2;
     const targetAngular = (v1 - v2) / this.WHEELBASE; // ซ้ายเร็ว → หมุนขวา
 
