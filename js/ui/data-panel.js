@@ -23,6 +23,7 @@ const DataPanel = (() => {
     if (cR) _arcCtxR = cR.getContext('2d');
     _drawArc(_arcCtxL, 0, '#818cf8');
     _drawArc(_arcCtxR, 0, '#818cf8');
+    buildIRCards();   // สร้างการ์ด IR เริ่มต้น (ตามหุ่นปัจจุบัน หรือ default 4)
     // Always-on polling: IR sensor bar แสดงตลอดแม้ไม่ได้รัน
     setInterval(() => { if (_sim) _updateSensors(); }, 120);
   }
@@ -58,27 +59,53 @@ const DataPanel = (() => {
   }
 
   // ── Sensors update ────────────────────────────────────────
-  // PIN_MAP (ตรงกับ sim.js): A0=14 A1=15 A2=16 A3=17
-  const PIN_NUM = { A0: 14, A1: 15, A2: 16, A3: 17 };
+  // PIN_MAP A0–A15 (ตรงกับ sim.js)
+  const PIN_NUM = {
+    A0:14,A1:15,A2:16,A3:17,A4:18,A5:19,A6:20,A7:21,
+    A8:22,A9:23,A10:24,A11:25,A12:26,A13:27,A14:28,A15:29,
+  };
+
+  /** สร้างการ์ด IR ตามเซนเซอร์แสงของหุ่น — แยกหน้า/หลัง (เรียกตอนเปลี่ยนหุ่น) */
+  function buildIRCards(model) {
+    const grid = document.getElementById('ir-sensor-grid');
+    if (!grid) return;
+    const line = model?.sensors?.line || _sim?._currentRobotModel?.sensors?.line || [];
+    if (!line.length) { grid.innerHTML = '<div class="ir-empty">— ไม่มีเซนเซอร์แสง —</div>'; return; }
+    const front = line.filter(s => (s.yCm ?? 0) >= 0);
+    const back  = line.filter(s => (s.yCm ?? 0) < 0);
+    const sec = (title, arr) => arr.length ? (
+      `<div class="ir-grp-lbl">${title} · ${arr.length} ตัว</div>` +
+      `<div class="ir-row" style="grid-template-columns:repeat(${Math.min(8, arr.length)},1fr)">` +
+      arr.map(s =>
+        `<div class="ir-cell" id="ircell-${s.pin}" title="${s.pin}${s.label ? ' · '+s.label : ''}">
+           <span class="ir-pin">${s.pin}</span>
+           <div class="ir-bar-wrap"><div class="ir-bar" id="irbar-${s.pin}"></div></div>
+           <span class="ir-val" id="irval-${s.pin}">—</span>
+         </div>`).join('') + '</div>'
+    ) : '';
+    grid.innerHTML = sec('🔆 เซนเซอร์หน้า', front) + sec('🔅 เซนเซอร์หลัง', back);
+  }
 
   function _updateSensors() {
     if (!_sim) return;
-    for (const [pin, num] of Object.entries(PIN_NUM)) {
+    const line = _sim._currentRobotModel?.sensors?.line
+              || [{pin:'A0'},{pin:'A1'},{pin:'A2'},{pin:'A3'}];
+    for (const s of line) {
+      const num = PIN_NUM[s.pin]; if (num == null) continue;
       const val    = _sim.analogRead(num);
       const onLine = val < 300;
-      // console bar chips
-      const chip    = document.getElementById('sm-' + pin);
-      const chipVal = document.getElementById('sm-' + pin + '-val');
+      // dynamic IR cell (vertical mini-bar)
+      const cell = document.getElementById('ircell-' + s.pin);
+      const vEl  = document.getElementById('irval-' + s.pin);
+      const bar  = document.getElementById('irbar-' + s.pin);
+      if (cell) cell.classList.toggle('on-line', onLine);
+      if (vEl)  vEl.textContent = val;
+      if (bar)  { bar.style.height = Math.round(val/10.23) + '%'; bar.classList.toggle('on-line', onLine); }
+      // console mini-chips (sm-A0..A3 ถ้ามี)
+      const chip    = document.getElementById('sm-' + s.pin);
+      const chipVal = document.getElementById('sm-' + s.pin + '-val');
       if (chip)    chip.classList.toggle('on-line', onLine);
       if (chipVal) chipVal.textContent = val;
-      // data panel cards
-      const card = document.getElementById('scard-' + pin);
-      const cardVal = document.getElementById('scard-' + pin + '-val');
-      const bar = document.getElementById('sbar-' + pin);
-      if (card)    card.classList.toggle('on-line', onLine);
-      if (cardVal) cardVal.textContent = val;
-      if (bar)     bar.style.width = Math.round(val/10.23) + '%';
-      if (bar)     bar.classList.toggle('on-line', onLine);
     }
     // TOF front — ✅ FIX BUG-B: อ่านจาก SensorHub (sim.sensors) ไม่ใช่ sim._sensors (Float32Array)
     try {
@@ -218,5 +245,5 @@ const DataPanel = (() => {
     listEl.innerHTML = rows || '<div class="data-placeholder">ไม่มีตัวแปร global</div>';
   }
 
-  return { init, show, startPoll, stopPoll, updateMapInfo };
+  return { init, show, startPoll, stopPoll, updateMapInfo, buildIRCards };
 })();

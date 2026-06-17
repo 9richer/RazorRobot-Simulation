@@ -229,17 +229,24 @@ const RobotDesigner = (() => {
   }
   function _chgAngle(kind, idx, val) {
     const arr = _model.sensors[KINDS[kind].arr];
-    if (arr?.[idx]) { arr[idx].angle = ((+val % 360) + 360) % 360; if (arr[idx].angle > 180) arr[idx].angle -= 360; _rerender(); }
+    if (arr?.[idx]) {
+      let a = ((+val % 360) + 360) % 360; if (a > 180) a -= 360;
+      arr[idx].angle = a;
+      _rerender(); _renderSensorList();   // sync ช่องกรอกให้ตรงค่าที่ normalize แล้ว
+    }
   }
   function _delLight(idx)  { _model.sensors.line.splice(idx, 1); _rerender(); _renderSensorList(); }
   function _delSensorK(kind, idx) {
     const arr = _model.sensors[KINDS[kind].arr];
     if (arr) { arr.splice(idx, 1); _rerender(); _renderSensorList(); }
   }
-  // เพิ่มเซนเซอร์ตามชนิด active (ปุ่ม + ใน UI)
+  // เพิ่มเซนเซอร์ตามชนิด active (ปุ่ม + ใน UI) — วางที่ "หน้า" เยื้องไม่ให้ซ้อน
   function addSensor() {
-    _addKindAt(_activeKind, 0, 0);
-    _rerender(); _renderSensorList();
+    const arr = _model.sensors[KINDS[_activeKind].arr] || [];
+    const yFront = _model.heightCm / 2 - 1.5;
+    const x = ((arr.length % 7) - 3) * 1.8;
+    const c = _clampCm(x, yFront);
+    if (_addKindAt(_activeKind, c.xCm, c.yCm)) { _rerender(); _renderSensorList(); }
   }
   function _addKindAt(kind, xCm, yCm) {
     const meta = KINDS[kind];
@@ -283,12 +290,12 @@ const RobotDesigner = (() => {
     _loadRobotImg();
     _canvas.onmousedown   = _onDown;
     _canvas.onmousemove   = _onMove;
-    _canvas.onmouseup     = () => _drag = null;
-    _canvas.onmouseleave  = () => _drag = null;
+    _canvas.onmouseup     = _onUp;
+    _canvas.onmouseleave  = _onUp;
     _canvas.oncontextmenu = _onCtxMenu;
     _canvas.ontouchstart  = e => { e.preventDefault(); _onDown(_touchEvt(e)); };
     _canvas.ontouchmove   = e => { e.preventDefault(); _onMove(_touchEvt(e)); };
-    _canvas.ontouchend    = () => _drag = null;
+    _canvas.ontouchend    = _onUp;
   }
 
   function _touchEvt(e) {
@@ -508,8 +515,10 @@ const RobotDesigner = (() => {
     if (!s) return;
     const c = _clampCm(..._cmTuple(px, py));
     s.xCm = c.xCm; s.yCm = c.yCm;
-    _rerender(); _renderSensorList();
+    _rerender();   // วาด canvas ลื่น ๆ — อัปเดต list ตอนปล่อย (ไม่ rebuild ทุกเฟรม)
   }
+
+  function _onUp() { const had = !!_drag; _drag = null; if (had) _renderSensorList(); }
 
   function _onCtxMenu(e) {
     e.preventDefault();

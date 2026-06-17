@@ -225,6 +225,97 @@ const BlockEditor = (() => {
       previousStatement:null,nextStatement:null,
       colour:'#db2777',tooltip:'ao() — หยุดทันที' },
 
+    // ── Gripper (หุ่นคีบกระป๋อง) ──────────────────────────────
+    { type:'robot_grip_close',
+      message0:'🦾 คีบกระป๋อง',
+      previousStatement:null,nextStatement:null,
+      colour:'#ea580c',tooltip:'gripClose() — หุบแขนจับกระป๋อง' },
+
+    { type:'robot_grip_open',
+      message0:'✋ ปล่อยกระป๋อง',
+      previousStatement:null,nextStatement:null,
+      colour:'#ea580c',tooltip:'gripOpen() — คลายแขนปล่อยกระป๋อง' },
+
+    // ── Line 8-ch + PID (เดินตามเส้น) ─────────────────────────
+    { type:'robot_line_follow',
+      message0:'🛤 เดินตามเส้น ความเร็ว %1 · PID  Kp %2  Ki %3  Kd %4',
+      args0:[{type:'input_value',name:'SPEED',check:'Number'},
+             {type:'input_value',name:'KP',check:'Number'},
+             {type:'input_value',name:'KI',check:'Number'},
+             {type:'input_value',name:'KD',check:'Number'}],
+      inputsInline:true,
+      previousStatement:null,nextStatement:null,
+      colour:'#0891b2',tooltip:'lineFollow(speed, kp, ki, kd) — PID เต็มแบบ razorS3 · 1 สเต็ป ใช้ในลูป forever\nKp=ความไว · Ki=แก้เอียงสะสม · Kd=หน่วงไม่ให้แกว่ง' },
+
+    // ── ตามเส้น + ไจโร (เดิน 1 ช่วงเวลา) ──────────────────────
+    //  รวม PID เส้น (KP/KD เส้น) เข้ากับ heading-hold ด้วยไจโร (KP/KD ไจโร)
+    //  เส้นหาย → ไจโรพาตรงต่อ · เร่ง/ชะลอ = soft start–stop · ไจโร auto-zero ตอน Run
+    //  แบบ dir: ทิศจาก dropdown (↑→↓← ↗↘↙↖) ยึดตอนวางหุ่น
+    { type:'line_gyro_dir',
+      message0:'🛤 ตามเส้น+ไจโร %1 ทิศ %2 ความเร็วต้น %3 speed %4 time %5 ms ' +
+               'KP เส้น %6 KD เส้น %7 KP ไจโร %8 KD ไจโร %9 เร่ง %10 ms ชะลอ %11 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR', options:[['เดินหน้า','1'],['ถอยหลัง','-1']] },
+        { type:'field_dropdown', name:'ANGLE', options:[
+            ['↑','0'],['→','90'],['↓','180'],['←','270'],
+            ['↗','45'],['↘','135'],['↙','225'],['↖','315'] ] },
+        { type:'input_value', name:'STARTSPD', check:'Number' },
+        { type:'input_value', name:'SPD',      check:'Number' },
+        { type:'input_value', name:'TIME',     check:'Number' },
+        { type:'input_value', name:'KPL',      check:'Number' },
+        { type:'input_value', name:'KDL',      check:'Number' },
+        { type:'input_value', name:'KPG',      check:'Number' },
+        { type:'input_value', name:'KDG',      check:'Number' },
+        { type:'input_value', name:'RAMPUP',   check:'Number' },
+        { type:'input_value', name:'RAMPDOWN', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#d97706',
+      tooltip:'lineGyroDir(...) — เดินตามเส้น (PID เส้น) + ยึดทิศด้วยไจโร (PID ไจโร)\n' +
+              'เส้นหาย → ไจโรพาตรงต่อ · ความเร็วต้น/เร่ง/ชะลอ = soft start–stop' },
+
+    // แบบ val: ทิศเป็นค่าองศา (พิมพ์/เสียบได้)
+    { type:'line_gyro_val',
+      message0:'🛤 ตามเส้น+ไจโร %1 ทิศ %2 ° ความเร็วต้น %3 speed %4 time %5 ms ' +
+               'KP เส้น %6 KD เส้น %7 KP ไจโร %8 KD ไจโร %9 เร่ง %10 ms ชะลอ %11 ms',
+      args0:[
+        { type:'field_dropdown', name:'DIR', options:[['เดินหน้า','1'],['ถอยหลัง','-1']] },
+        { type:'input_value', name:'ANGLE',    check:'Number' },
+        { type:'input_value', name:'STARTSPD', check:'Number' },
+        { type:'input_value', name:'SPD',      check:'Number' },
+        { type:'input_value', name:'TIME',     check:'Number' },
+        { type:'input_value', name:'KPL',      check:'Number' },
+        { type:'input_value', name:'KDL',      check:'Number' },
+        { type:'input_value', name:'KPG',      check:'Number' },
+        { type:'input_value', name:'KDG',      check:'Number' },
+        { type:'input_value', name:'RAMPUP',   check:'Number' },
+        { type:'input_value', name:'RAMPDOWN', check:'Number' },
+      ],
+      inputsInline:true, previousStatement:null, nextStatement:null,
+      colour:'#d97706',
+      tooltip:'lineGyroVal(...) — เหมือน ตามเส้น+ไจโร แต่กำหนดทิศเป็นองศา' },
+
+    { type:'robot_line_pos',
+      message0:'📏 ตำแหน่งเส้นหน้า',
+      output:'Number',
+      colour:'#0891b2',tooltip:'linePos() — -100(ซ้าย)..0(กลาง)..+100(ขวา) จากเซนเซอร์หน้า 8 ตัว' },
+
+    { type:'robot_line_pos_b',
+      message0:'📏 ตำแหน่งเส้นหลัง',
+      output:'Number',
+      colour:'#0891b2',tooltip:'linePosB() — ตำแหน่งเส้นจากเซนเซอร์หลัง 8 ตัว' },
+
+    { type:'robot_on_line',
+      message0:'มีเส้นใต้หุ่น?',
+      output:'Boolean',
+      colour:'#0891b2',tooltip:'onLine() — true ถ้ามีเส้นใต้เซนเซอร์หน้า' },
+
+    { type:'robot_sonar',
+      message0:'📡 sonar ตัวที่ %1',
+      args0:[{type:'input_value',name:'IDX',check:'Number'}],
+      output:'Number',
+      colour:'#059669',tooltip:'sonar(i) — ระยะ cm จาก sonar ที่วางใน Robot Designer (ตัวที่ i เริ่ม 0)' },
+
     // ── Advanced Motion ──────────────────────────────────────
     { type:'robot_gyro_drive',
       message0:'→ gyroDrive  ความเร็ว %1  ระยะ %2 cm',
@@ -716,7 +807,7 @@ const BlockEditor = (() => {
   //  TOOLBOX (JSON format for Blockly 10+)
   // ══════════════════════════════════════════════════════════
   const TOOLBOX = { kind:'categoryToolbox', contents:[
-    { kind:'category', name:'🤖 RAZORS3', colour:'#d97706', contents:[
+    { kind:'category', name:'🤖 RAZORS3', colour:'#d97706', _key:'razors3', contents:[
         _blk('razors3_move_dir', {STARTSPD:30, SPD:50, TIME:500, KP:1, KI:0, KD:0.1, RAMPUP:0, RAMPDOWN:0}),
         _blk('razors3_move_val', {ANGLE:0, STARTSPD:30, SPD:50, TIME:500, KP:1, KI:0, KD:0.1, RAMPUP:0, RAMPDOWN:0}),
         _blk('razors3_diff_dir', {SMAX:80, SMIN:20, THR:3, TIMEOUT:2000}),
@@ -725,7 +816,7 @@ const BlockEditor = (() => {
         _blk('razors3_turn_val', {YAW:90, SMAX:80, SMIN:30, THR:3, TIMEOUT:2000}),
     ]},
     { kind:'sep' },
-    { kind:'category', name:'🚀 Motion', colour:'#db2777', contents:[
+    { kind:'category', name:'🚀 Motion', colour:'#db2777', _key:'motion', contents:[
         _blk('robot_fd',   {SPEED: 70}),
         _blk('robot_bk',   {SPEED: 60}),
         _blk('robot_sr',   {SPEED: 60}),
@@ -735,15 +826,27 @@ const BlockEditor = (() => {
         _blk('robot_fd2',  {LEFT:60, RIGHT:60}),
         { kind:'block', type:'robot_ao' },
     ]},
-    { kind:'category', name:'📦 Launcher', colour:'#dc2626', contents:[
+    { kind:'category', name:'📦 Launcher', colour:'#dc2626', _key:'launcher', contents:[
         { kind:'block', type:'robot_kick_f' },
         { kind:'block', type:'robot_kick_b' },
     ]},
-    { kind:'category', name:'🎯 Advanced', colour:'#7c3aed', contents:[
+    { kind:'category', name:'🦾 Gripper', colour:'#ea580c', _key:'gripper', contents:[
+        { kind:'block', type:'robot_grip_close' },
+        { kind:'block', type:'robot_grip_open' },
+    ]},
+    { kind:'category', name:'🛤 Line PID', colour:'#0891b2', _key:'linepid', contents:[
+        _blk('line_gyro_dir', {STARTSPD:30, SPD:50, TIME:1000, KPL:0.5, KDL:2, KPG:0.8, KDG:0.1, RAMPUP:0, RAMPDOWN:0}),
+        _blk('line_gyro_val', {ANGLE:0, STARTSPD:30, SPD:50, TIME:1000, KPL:0.5, KDL:2, KPG:0.8, KDG:0.1, RAMPUP:0, RAMPDOWN:0}),
+        _blk('robot_line_follow', {SPEED:60, KP:0.6, KI:0, KD:0.1}),
+        { kind:'block', type:'robot_line_pos' },
+        { kind:'block', type:'robot_line_pos_b' },
+        { kind:'block', type:'robot_on_line' },
+    ]},
+    { kind:'category', name:'🎯 Advanced', colour:'#7c3aed', _key:'advanced', contents:[
         _blk('robot_gyro_drive', {SPEED:60, CM:30}),
         _blk('robot_gyro_turn',  {DEG:90,  SPEED:50}),
     ]},
-    { kind:'category', name:'📡 Sensors', colour:'#059669', contents:[
+    { kind:'category', name:'📡 Sensors', colour:'#059669', _key:'sensors', contents:[
         { kind:'label', text:'── IR Line ──' },
         { kind:'block', type:'robot_analog_read' },
         { kind:'label', text:'── TOF Distance ──' },
@@ -751,6 +854,8 @@ const BlockEditor = (() => {
         { kind:'block', type:'robot_tof_left' },
         { kind:'block', type:'robot_tof_right' },
         { kind:'block', type:'robot_tof_back' },
+        { kind:'label', text:'── Sonar (วางใน Designer) ──' },
+        _blk('robot_sonar', {IDX:0}),
         { kind:'label', text:'── Color ──' },
         { kind:'block', type:'robot_color_read' },
         { kind:'block', type:'robot_color_is' },
@@ -763,15 +868,15 @@ const BlockEditor = (() => {
         { kind:'block', type:'robot_gyro_read' },
         { kind:'block', type:'robot_gyro_zero' },
     ]},
-    { kind:'category', name:'⏱ Timing', colour:'#0369a1', contents:[
+    { kind:'category', name:'⏱ Timing', colour:'#0369a1', _key:'timing', contents:[
         _blk('robot_delay', {MS:500}),
         { kind:'block', type:'robot_millis' },
         { kind:'block', type:'robot_wait_color' },
     ]},
-    { kind:'category', name:'🔊 Sound', colour:'#7c3aed', contents:[
+    { kind:'category', name:'🔊 Sound', colour:'#7c3aed', _key:'sound', contents:[
         { kind:'block', type:'robot_beep' },
     ]},
-    { kind:'category', name:'🖨 Serial', colour:'#0f766e', contents:[
+    { kind:'category', name:'🖨 Serial', colour:'#0f766e', _key:'serial', contents:[
         _blk('robot_println', null, true),
         _blk('robot_print',   null, true),
     ]},
@@ -926,6 +1031,23 @@ const BlockEditor = (() => {
       return `fd2(${l}, ${r});\n`;
     };
     gen.forBlock['robot_ao'] = () => 'ao();\n';
+    gen.forBlock['robot_grip_close'] = () => 'gripClose();\n';
+    gen.forBlock['robot_grip_open']  = () => 'gripOpen();\n';
+    gen.forBlock['robot_line_follow'] = (b,g) => `lineFollow(${g.valueToCode(b,'SPEED',g.ORDER_NONE)||'60'}, ${g.valueToCode(b,'KP',g.ORDER_NONE)||'0.6'}, ${g.valueToCode(b,'KI',g.ORDER_NONE)||'0'}, ${g.valueToCode(b,'KD',g.ORDER_NONE)||'0.1'});\n`;
+    gen.forBlock['robot_line_pos']    = (_b,g) => ['linePos()',  g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_line_pos_b']  = (_b,g) => ['linePosB()', g.ORDER_FUNCTION_CALL];
+    gen.forBlock['robot_on_line']     = (_b,g) => ['onLine()',   g.ORDER_FUNCTION_CALL];
+    // ตามเส้น+ไจโร: lineGyroX(dir, ทิศ, ความเร็วต้น, speed, time, KPเส้น, KDเส้น, KPไจโร, KDไจโร, เร่ง, ชะลอ)
+    const _lineGyroArgs = (b,g,angle) =>
+      `${b.getFieldValue('DIR')},${angle},` +
+      `${g.valueToCode(b,'STARTSPD',g.ORDER_NONE)||'30'},${g.valueToCode(b,'SPD',g.ORDER_NONE)||'50'},` +
+      `${g.valueToCode(b,'TIME',g.ORDER_NONE)||'1000'},${g.valueToCode(b,'KPL',g.ORDER_NONE)||'0.5'},` +
+      `${g.valueToCode(b,'KDL',g.ORDER_NONE)||'2'},${g.valueToCode(b,'KPG',g.ORDER_NONE)||'0.8'},` +
+      `${g.valueToCode(b,'KDG',g.ORDER_NONE)||'0.1'},${g.valueToCode(b,'RAMPUP',g.ORDER_NONE)||'0'},` +
+      `${g.valueToCode(b,'RAMPDOWN',g.ORDER_NONE)||'0'}`;
+    gen.forBlock['line_gyro_dir'] = (b,g) => `lineGyroDir(${_lineGyroArgs(b,g,b.getFieldValue('ANGLE'))});\n`;
+    gen.forBlock['line_gyro_val'] = (b,g) => `lineGyroVal(${_lineGyroArgs(b,g,g.valueToCode(b,'ANGLE',g.ORDER_NONE)||'0')});\n`;
+    gen.forBlock['robot_sonar']       = (b,g)  => ['sonar(' + (g.valueToCode(b,'IDX',g.ORDER_NONE)||'0') + ')', g.ORDER_FUNCTION_CALL];
 
     // Advanced
     gen.forBlock['robot_gyro_drive'] = (b,g) => {
@@ -1659,5 +1781,25 @@ const BlockEditor = (() => {
     return document.getElementById('block-editor-wrap')?.style.display === 'flex';
   }
 
-  return { init, open, close, generateCode, getCode, isActive, newWorkspace, clear, resize, save: _saveToStorage };
+  // ── เมนูบล็อกต่อหุ่น (per-robot toolbox) ────────────────────
+  //   robot.toolbox = array ของ category _key ที่หุ่นนั้นมี (ไม่ระบุ = ทุกหมวด)
+  //   หมวดมาตรฐาน (Control/Logic/Math/Variables/Functions) ไม่มี _key → แสดงเสมอ
+  function _toolboxFor(robot) {
+    const keys = robot && Array.isArray(robot.toolbox) ? new Set(robot.toolbox) : null;
+    const contents = TOOLBOX.contents.filter(c => {
+      if (c.kind !== 'category') return true;   // sep / อื่นๆ คงไว้
+      if (!c._key) return true;                 // หมวดมาตรฐาน แสดงเสมอ
+      return !keys || keys.has(c._key);         // หมวดเฉพาะหุ่น: แสดงถ้าอยู่ในรายการ
+    });
+    return { kind:'categoryToolbox', contents };
+  }
+
+  /** สลับเมนูบล็อกให้ตรงกับหุ่นที่เลือก (เรียกตอนเปลี่ยนหุ่น) */
+  function rebuildToolbox(robot) {
+    if (!_workspace) return;
+    try { _workspace.updateToolbox(_toolboxFor(robot)); }
+    catch (e) { console.warn('[BlockEditor] updateToolbox failed:', e); }
+  }
+
+  return { init, open, close, generateCode, getCode, isActive, newWorkspace, clear, resize, save: _saveToStorage, rebuildToolbox };
 })();

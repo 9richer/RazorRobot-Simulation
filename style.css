@@ -4,6 +4,9 @@
 
 /* ── Direction Control ───────────────────────────────────── */
 .dir-ctrl{display:flex;align-items:center;gap:3px}
+/* ป้ายเล็กกำกับกลุ่มปุ่ม Simulator (ทิศเริ่ม / มุมมอง) */
+.ctrl-label{font-size:10px;color:var(--sub);font-weight:600;white-space:nowrap;
+  letter-spacing:.02em;flex-shrink:0;margin:0 1px 0 4px;cursor:help}
 .dir-label{font-size:11px;color:var(--sub);white-space:nowrap}
 .dir-deg  {font-size:11px;color:var(--sub)}
 .btn-dir  {padding:2px 7px !important;font-size:12px;line-height:1;border-radius:5px !important}
@@ -35,6 +38,7 @@
   --red:    #fa4d56;   /* Red 50 */
   --yellow: #f1c21b;   /* Yellow 30 */
   --mauve:  #a78bfa;
+  --acc:    #38bdf8;   /* Sky 400 — accent (ปุ่มใช้งาน, การ์ดหุ่นที่เลือก) */
 
   /* ── Layout ── */
   --hdr:  56px;
@@ -839,9 +843,12 @@ input[type=range]{accent-color:var(--blue);width:70px}
   background:var(--mantle) !important;
   border-right:1px solid var(--sur0) !important}
 .blocklyTreeLabel{color:var(--sub) !important;font-size:12px !important;font-weight:600 !important}
-.blocklyTreeRow:hover .blocklyTreeLabel,
-.blocklyTreeSelected .blocklyTreeLabel{color:var(--text) !important}
-.blocklyTreeSelected{background:rgba(15,98,254,.2) !important;border-left:2px solid var(--blue3) !important}
+.blocklyTreeRow{transition:background .12s !important}
+.blocklyTreeRow:hover{background:rgba(120,169,255,.08) !important}
+.blocklyTreeRow:hover .blocklyTreeLabel{color:var(--text) !important}
+/* หมวดที่เลือก: พื้นหลังเข้มขึ้น + แถบซ้ายหนา + ป้ายขาวตัวหนา → เห็นชัดว่าอยู่หมวดไหน */
+.blocklyTreeSelected{background:rgba(15,98,254,.3) !important;border-left:3px solid var(--blue3) !important}
+.blocklyTreeSelected .blocklyTreeLabel{color:#fff !important;font-weight:700 !important}
 .blocklyFlyoutBackground{fill:#262626 !important;fill-opacity:1 !important}
 .blocklyScrollbarHandle{fill:var(--sur1) !important}
 .blocklyZoom>image,.blocklyZoom>svg{opacity:.5}
@@ -2142,6 +2149,10 @@ input[type=range]{accent-color:var(--blue);width:70px}
 .mep-row{ display:flex; align-items:center; gap:8px; margin-bottom:8px; }
 .mep-color{ width:34px; height:28px; padding:0; border:1px solid var(--sur1); border-radius:6px; background:none; cursor:pointer; }
 .mep-range{ flex:1; }
+/* ป้ายค่า analog ที่เซนเซอร์แสงจะอ่านจากโซน (สด) */
+.mep-analog-readout{ font-size:11px; color:var(--sub); margin:2px 0 8px; display:flex; align-items:center; gap:4px; }
+.mep-analog-readout b{ color:var(--text); font-family:'Cascadia Code',monospace; font-size:12px; }
+.mep-analog-max{ opacity:.55; }
 .mep-p-hint{ font-size:10.5px; color:var(--ov0); line-height:1.4; margin-bottom:10px; }
 .mep-dir-row{ display:flex; gap:5px; margin-bottom:11px; }
 .mep-dir-btn{ flex:1; height:30px; border-radius:7px; background:var(--sur0); border:1px solid var(--sur1); color:var(--sub); cursor:pointer; font-size:15px; }
@@ -2189,3 +2200,18 @@ input[type=range]{accent-color:var(--blue);width:70px}
 .mep-layer:hover{ background:var(--sur0); }
 .mep-layer.off{ color:var(--ov0); }
 .mep-layer-ic{ font-size:13px; width:16px; text-align:center; }
+
+/* ══ IR sensor cards (dynamic, per-robot · หน้า/หลัง) ══ */
+#ir-sensor-grid{ display:flex; flex-direction:column; gap:3px; margin-bottom:8px; }
+.ir-grp-lbl{ font-size:10px; color:var(--sub); margin:3px 0 1px; letter-spacing:.02em; }
+.ir-row{ display:grid; gap:3px; }
+.ir-cell{ background:var(--sur0); border:1px solid var(--sur1); border-radius:5px;
+  padding:3px 1px; display:flex; flex-direction:column; align-items:center; gap:2px; }
+.ir-cell.on-line{ border-color:var(--green); background:rgba(66,190,101,.12); }
+.ir-pin{ font-size:8px; color:var(--sub); font-family:'Cascadia Code',monospace; }
+.ir-bar-wrap{ width:7px; height:26px; background:rgba(255,255,255,.06); border-radius:3px;
+  display:flex; align-items:flex-end; overflow:hidden; }
+.ir-bar{ width:100%; height:0%; background:var(--ov0); border-radius:3px; transition:height .12s,background .12s; }
+.ir-bar.on-line{ background:var(--green); }
+.ir-val{ font-size:8px; color:var(--text); font-family:'Cascadia Code',monospace; }
+.ir-empty{ font-size:11px; color:var(--ov0); padding:8px; text-align:center; }

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="vendor/codemirror/theme/dracula.min.css">
   <link rel="icon" type="image/png" href="assets/logo.png">
   <!-- Three.js โหลดแบบ lazy ผ่าน Renderer3D._preload() (local vendor) -->
-  <link rel="stylesheet" href="style.css?v=20260610">
+  <link rel="stylesheet" href="style.css?v=20260615a">
   <script>
     // ══════════════════════════════════════════════════════
     // _editorMode — state variable เชื่อถือได้กว่าตรวจ DOM
@@ -106,6 +106,7 @@
         <path d="M1.5 3.5H7M5.5 1.5l2 2-2 2M8.5 6.5H3M4.5 8.5l-2-2 2-2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </button>
+    <div class="sep"></div>
     <button id="btn-compile-run" class="btn-run" onclick="compileAndRun()">
       <svg width="10" height="11" viewBox="0 0 10 11">
         <polygon points="0,0 10,5.5 0,11" fill="currentColor"/>
@@ -119,6 +120,7 @@
       Stop
     </button>
     <button id="btn-reset" class="btn-ghost">↺ Reset</button>
+    <div class="sep"></div>
     <button class="btn-ghost" onclick="openCodeFile()" title="เปิดไฟล์ .ino / .cpp / .txt">
       <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
         <path d="M1 3.5C1 2.67 1.67 2 2.5 2H5l1.5 1.5H10.5c.83 0 1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5h-8C1.67 11.5 1 10.83 1 10V3.5z" stroke="currentColor" stroke-opacity=".7" stroke-width="1.2" fill="none"/>
@@ -146,6 +148,7 @@
         <button onclick="saveCode('txt');hideSaveMenu()">.txt  — Text</button>
       </div>
     </div>
+    <div class="sep"></div>
     <button class="btn-ghost" onclick="openRobotSelector()" title="เลือกหุ่นยนต์">
       <svg width="14" height="14" viewBox="0 0 18 18" fill="none">
         <path d="M5 8h8v7H5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
@@ -163,6 +166,7 @@
       </svg>
       วาดสนาม
     </button>
+    <div class="sep"></div>
     <a href="guide.html" target="_blank" class="btn-ghost" style="text-decoration:none;border-radius:99px;padding:5px 14px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:5px;color:var(--sub);background:rgba(129,140,248,.05);border:1px solid rgba(129,140,248,.15)">
       📋 คู่มือ
     </a>
@@ -297,16 +301,18 @@
             <span class="legend-dot on"></span><span class="legend-txt">on-line</span>
             <span class="legend-dot off"></span><span class="legend-txt">off-line</span>
           </div>
+          <span class="ctrl-label" title="ทิศหันเริ่มต้นของหุ่นตอนกด Run / Reset">ทิศเริ่ม</span>
           <div class="dir-ctrl">
-            <button id="btn-dir-ccw" class="btn-sm btn-dir" title="หมุนซ้าย 45°">◄</button>
-            <input id="inp-dir" type="number" min="0" max="359" value="0" title="ทิศ 0°=ขวา">
+            <button id="btn-dir-ccw" class="btn-sm btn-dir" title="ปรับทิศเริ่มต้น −45°">◄</button>
+            <input id="inp-dir" type="number" min="0" max="359" value="0" title="ทิศเริ่มต้น (องศา) · 0°=ขวา">
             <span class="dir-deg">°</span>
-            <button id="btn-dir-cw" class="btn-sm btn-dir" title="หมุนขวา 45°">►</button>
+            <button id="btn-dir-cw" class="btn-sm btn-dir" title="ปรับทิศเริ่มต้น +45°">►</button>
           </div>
-          <button id="btn-sim-reset" class="btn-sm" title="Reset simulation">⟳</button>
+          <button id="btn-sim-reset" class="btn-sm" title="รีเซ็ตการจำลอง — กลับจุดเริ่มต้น">⟳</button>
+          <span class="ctrl-label" title="สลับมุมมอง 2 มิติ / 3 มิติ">มุมมอง</span>
           <div class="view-toggle" id="view-toggle">
-            <button class="view-btn active" id="btn-view-2d">2D</button>
-            <button class="view-btn" id="btn-view-3d">3D</button>
+            <button class="view-btn active" id="btn-view-2d" title="มุมมอง 2 มิติ (บนลงล่าง)">2D</button>
+            <button class="view-btn" id="btn-view-3d" title="มุมมอง 3 มิติ">3D</button>
           </div>
           <div class="cam-btns" id="cam-btns" style="display:none">
             <button class="cam-btn active" id="btn-cam-follow" title="Follow cam">
@@ -372,31 +378,9 @@
 
       <!-- Sensors tab -->
       <div id="data-sensors" class="data-content">
+        <!-- IR line sensors — DataPanel.buildIRCards() เติมตามหุ่น (แยกหน้า/หลัง) -->
+        <div id="ir-sensor-grid"></div>
         <div class="sensor-grid">
-          <div class="sensor-card" id="scard-A0">
-            <span class="sensor-card-label">IR Front-Left</span>
-            <span class="sensor-card-pin">A0 · pin 14</span>
-            <span class="sensor-card-val" id="scard-A0-val">—</span>
-            <div class="sensor-bar-wrap"><div class="sensor-bar" id="sbar-A0" style="width:0%"></div></div>
-          </div>
-          <div class="sensor-card" id="scard-A1">
-            <span class="sensor-card-label">IR Front-Right</span>
-            <span class="sensor-card-pin">A1 · pin 15</span>
-            <span class="sensor-card-val" id="scard-A1-val">—</span>
-            <div class="sensor-bar-wrap"><div class="sensor-bar" id="sbar-A1" style="width:0%"></div></div>
-          </div>
-          <div class="sensor-card" id="scard-A2">
-            <span class="sensor-card-label">IR Rear-Left</span>
-            <span class="sensor-card-pin">A2 · pin 16</span>
-            <span class="sensor-card-val" id="scard-A2-val">—</span>
-            <div class="sensor-bar-wrap"><div class="sensor-bar" id="sbar-A2" style="width:0%"></div></div>
-          </div>
-          <div class="sensor-card" id="scard-A3">
-            <span class="sensor-card-label">IR Rear-Right</span>
-            <span class="sensor-card-pin">A3 · pin 17</span>
-            <span class="sensor-card-val" id="scard-A3-val">—</span>
-            <div class="sensor-bar-wrap"><div class="sensor-bar" id="sbar-A3" style="width:0%"></div></div>
-          </div>
           <div class="sensor-card">
             <span class="sensor-card-label">TOF Front</span>
             <span class="sensor-card-pin">tofFront()</span>
@@ -595,29 +579,29 @@
 <script src="js/i18n.js?v=20260529"></script>
 <script src="js/maps/presets.js?v=20260529"></script>
 <script src="js/maps/maplist.js?v=20260605"></script>
-<script src="js/robots/registry.js?v=20260529"></script>
+<script src="js/robots/registry.js?v=20260610k"></script>
 <script src="js/ui/robot-placement.js?v=20260529"></script>
-<script src="js/ui/robot-config.js?v=20260529"></script>
+<script src="js/ui/robot-config.js?v=20260611"></script>
 <script src="js/ui/realism-settings.js?v=20260610"></script>
 <script src="js/ui/EditorTabs.js?v=20260531"></script>
 <!-- New UI modules -->
 <script src="js/ui/blocks-panel.js?v=20260529"></script>
-<script src="js/ui/block-editor.js?v=20260609"></script>
-<script src="js/ui/data-panel.js?v=20260529"></script>
+<script src="js/ui/block-editor.js?v=20260613a"></script>
+<script src="js/ui/data-panel.js?v=20260611"></script>
 <!-- Core -->
 <script src="js/engine/LauncherMesh3D.js?v=20260529"></script>
-<script src="js/engine/RobotMesh3D.js?v=20260529"></script>
-<script src="js/engine/Renderer3D.js?v=20260529"></script>
-<script src="js/sim.js?v=20260610"></script>
+<script src="js/engine/RobotMesh3D.js?v=20260612c"></script>
+<script src="js/engine/Renderer3D.js?v=20260612b"></script>
+<script src="js/sim.js?v=20260612b"></script>
 <script src="js/lang.js?v=20260529"></script>
-<script src="js/exec.js?v=20260610"></script>
+<script src="js/exec.js?v=20260613b"></script>
 <script src="js/map-editor.js?v=20260529"></script>
-<script src="js/map-editor-pro.js?v=20260610f"></script>
-<script src="js/app.js?v=20260610"></script>
+<script src="js/map-editor-pro.js?v=20260615c"></script>
+<script src="js/app.js?v=20260612b"></script>
 <script src="js/serial/SerialManager.js?v=20260529"></script>
 <script src="js/serial/ArduinoBridge.js?v=20260529"></script>
 <script src="js/ui/serial-panel.js?v=20260529"></script>
-<script src="js/ui/robot-designer.js?v=20260605"></script>
+<script src="js/ui/robot-designer.js?v=20260611a"></script>
 
 
 <!-- ═══════════════════════════════════════════════════════
@@ -1049,16 +1033,24 @@
         <div class="mep-p-divider"></div>
 
         <!-- contextual tool options -->
-        <div data-toolopt="zone" style="display:none">
-          <label class="mep-p-lbl">ประเภทโซน</label>
-          <select id="mep-zone-type" class="mep-p-input" onchange="MapEditorPro.setZoneType(this.value)">
-            <option value="zone">ทั่วไป (เขียว)</option>
-            <option value="start">จุดเริ่ม (น้ำเงิน)</option>
-            <option value="finish">เส้นชัย (เขียวสด)</option>
-            <option value="danger">อันตราย (แดง)</option>
-            <option value="checkpoint">Checkpoint (ม่วง)</option>
-            <option value="bonus">โบนัส (เหลือง)</option>
-          </select>
+        <div data-toolopt="zone,ellipse" style="display:none">
+          <label class="mep-p-lbl">ประเภทโซน · สี</label>
+          <div class="mep-row">
+            <select id="mep-zone-type" class="mep-p-input" onchange="MapEditorPro.setZoneType(this.value)" style="flex:1;min-width:0">
+              <option value="zone">ทั่วไป (เขียว)</option>
+              <option value="start">จุดเริ่ม (น้ำเงิน)</option>
+              <option value="finish">เส้นชัย (เขียวสด)</option>
+              <option value="danger">อันตราย (แดง)</option>
+              <option value="checkpoint">Checkpoint (ม่วง)</option>
+              <option value="bonus">โบนัส (เหลือง)</option>
+            </select>
+            <input type="color" id="mep-zone-color" class="mep-color" value="#64c864"
+                   onchange="MapEditorPro.setZoneColor(this.value)"
+                   title="สีโซน — เซนเซอร์แสงอ่านตามความสว่าง (เข้ม=ค่าต่ำ · ขาว=ค่าสูง)">
+          </div>
+          <div class="mep-analog-readout" title="ค่าที่เซนเซอร์แสงจะอ่านจากโซนนี้ (สเกล RAZOR-S3 · MCP3008) — เข้ม=ต่ำ ขาว=สูง">
+            💡 เซนเซอร์อ่าน ≈ <b id="mep-zone-analog">637</b> <span class="mep-analog-max">/1023</span>
+          </div>
         </div>
         <div data-toolopt="pen,line,wall" style="display:none">
           <label class="mep-p-lbl">สีเส้น · ความหนา</label>

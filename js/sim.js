@@ -56,6 +56,9 @@ class RobotSim {
     this._useRealSizeGrid = false; // true = ให้ COLS/ROWS ยึด realSize แทน preset
     this._cmPerCell         = 30;   // cm ต่อ 1 cell ใช้ปรับ MAX_SPD ให้สอดคล้องกับสนามจริง
     this._currentRobotModel = null; // Robot model ที่เลือกจาก registry.js
+    this._cans     = [];     // กระป๋องในสนาม (หุ่นคีบได้) { x,y,r,held }
+    this._cansHome = [];     // ตำแหน่งเริ่มต้น (สำหรับ reset)
+    this._heldCan  = null;   // กระป๋องที่กำลังคีบอยู่
 
     this.canvas.width  = this.COLS * this.CELL;
     this.canvas.height = this.ROWS * this.CELL;
@@ -104,10 +107,20 @@ class RobotSim {
     // Reset engine modules
     if (this.physics) this.physics.reset();
     if (this.sensors) this.sensors.reset();
+    this._clearRuntimeObstacles();
+    // หุ่นคีบ: คายมือ + คืนกระป๋องกลับที่เดิม
+    this.resetGripper();
+  }
+
+  /** ลบลูกบาศก์ที่ปล่อยระหว่างรัน (kickF/kickB) — ทั้งใน sim และ CUSTOM_TRACKS */
+  _clearRuntimeObstacles() {
     if (this.world) {
-      // ลบ obstacle ที่ถูก spawn โดย kickF/kickB (มี flag _kicked)
-      this.world.obstacles = this.world.obstacles.filter(o => !o._kicked);
+      this.world.obstacles = (this.world.obstacles || []).filter(o => !o._kicked);
       this.world.resetMission();
+    }
+    const track = CUSTOM_TRACKS[this.mapName];
+    if (track?.obstacles) {
+      track.obstacles = track.obstacles.filter(o => !o._kicked);
     }
   }
 
@@ -282,6 +295,98 @@ class RobotSim {
     }
   }
 
+  // ── Gripper (หุ่นคีบกระป๋อง) ──────────────────────────────
+  /** พิกัดปลายแขนคีบ (world cell) — อยู่หน้าหุ่นตามทิศ */
+  _gripperTip() {
+    const s = this._state;
+    const reach = (this._robotConfig?.robotR ?? 0.4) + 0.16;
+    return [ s.x + Math.cos(s.dir) * reach, s.y + Math.sin(s.dir) * reach ];
+  }
+
+  /** รัศมีหุ่น (cell) — ใช้ร่วมกันทั้งคีบ/ผลัก/วาด ให้ตรงกับ physics */
+  _robotRadius() { return this.physics?.ROBOT_R ?? this._robotConfig?.robotR ?? 0.3; }
+
+  /**
+   * คีบ — หุบแขน + หยิบกระป๋อง "ที่อยู่หน้าปากแขน" เท่านั้น (เล็งทิศ)
+   * แปลงพิกัดกระป๋องเข้าเฟรมหุ่น (fwd=หน้า, lat=ข้าง) แล้วเช็คว่าตกในช่องปาก:
+   *   - fwd อยู่ในช่วงลึกของปาก (ไม่ใช่หลัง/ไกลเกินเอื้อม)
+   *   - |lat| ไม่เกินครึ่งช่องอ้า → ต้องเล็งให้ตรง ไม่ใช่แค่ใกล้
+   */
+  gripClose() {
+    this._gripper = true;
+    if (this._heldCan) return;
+    const s = this._state;
+    const robotR  = this._robotRadius();
+    const reach   = robotR + 0.16;          // ปลายปากแขนยื่นจากกึ่งกลางหุ่น
+    const jawHalf = robotR * 0.70;          // ครึ่งช่องอ้าแขน (ด้านข้าง)
+    const cos = Math.cos(s.dir), sin = Math.sin(s.dir);
+    let best = null, bestScore = Infinity;
+    for (const can of this._cans) {
+      if (can.held) continue;
+      const dx = can.x - s.x, dy = can.y - s.y;
+      const fwd =  dx * cos + dy * sin;     // + = หน้าหุ่น
+      const lat = -dx * sin + dy * cos;     // + = ขวาหุ่น
+      if (fwd < robotR * 0.5) continue;                    // อยู่ข้าง/หลังหุ่น
+      if (fwd > reach + can.r + 0.18) continue;            // ไกลเกินปลายแขน
+      if (Math.abs(lat) > jawHalf + can.r) continue;       // หลุดออกข้างปาก
+      const score = Math.abs(fwd - reach) + Math.abs(lat) * 0.6;  // ตรงปากที่สุด = ดีสุด
+      if (score < bestScore) { bestScore = score; best = can; }
+    }
+    if (best) { best.held = true; best.vx = 0; best.vy = 0; this._heldCan = best; }
+  }
+
+  /** ปล่อย — อ้าแขน + วางกระป๋องที่ปลายแขน (วางนิ่ง ไม่มีความเร็วค้าง) */
+  gripOpen() {
+    this._gripper = false;
+    if (this._heldCan) {
+      const [gx, gy] = this._gripperTip();
+      this._heldCan.x = gx; this._heldCan.y = gy;
+      this._heldCan.vx = 0; this._heldCan.vy = 0;
+      this._heldCan.held = false;
+      this._heldCan = null;
+    }
+  }
+
+  /** วางกระป๋อง 1 ใบ (world cell) */
+  addCan(x, y, r = 0.11) { this._cans.push({ x, y, r, vx: 0, vy: 0, held: false }); }
+
+  /** ล้างกระป๋องทั้งหมด */
+  clearCans() { this._cans = []; this._cansHome = []; this._heldCan = null; }
+
+  /** วางกระป๋องตัวอย่างให้ทดลองคีบ (กระจายในสนาม) */
+  spawnDemoCans() {
+    this._cans = []; this._heldCan = null;
+    const cols = this.COLS || 8, rows = this.ROWS || 4;
+    const pts = [
+      [cols * 0.45, rows * 0.30], [cols * 0.62, rows * 0.62],
+      [cols * 0.30, rows * 0.70], [cols * 0.78, rows * 0.38],
+    ];
+    for (const [x, y] of pts) this.addCan(x, y);
+    this._cansHome = this._cans.map(c => ({ x: c.x, y: c.y, r: c.r, held: false }));
+  }
+
+  /** คืนกระป๋องกลับตำแหน่งเริ่มต้น + ปล่อยที่คีบอยู่ (เรียกตอน Run/Reset) */
+  resetCans() {
+    if (!this._cansHome.length) return;
+    this._cans = this._cansHome.map(c => ({ x: c.x, y: c.y, r: c.r, vx: 0, vy: 0, held: false }));
+    this._heldCan = null;
+  }
+
+  /** คายมือ (อ้าแขน) + ปล่อยกระป๋อง + คืนกระป๋องกลับที่เดิม — เรียกตอน Reset/Run */
+  resetGripper() {
+    this._gripper  = false;   // อ้าแขน (คายมือ)
+    this._gripAnim = 1;       // อ้าสุดทันที — กัน 2D วาดเฟรมเดียวแล้วค้างครึ่งทาง
+    this._heldCan  = null;
+    this.resetCans();         // คืนกระป๋อง + เคลียร์ที่คีบ
+  }
+
+  /** ให้กระป๋องที่คีบอยู่ตามปลายแขน (เรียกทุก physics step) */
+  _updateHeldCan() {
+    if (!this._heldCan) return;
+    const [gx, gy] = this._gripperTip();
+    this._heldCan.x = gx; this._heldCan.y = gy;
+  }
+
   // ── Virtual Sensor API (ใช้ใน Arduino code ผ่าน exec.js) ──
   // เรียกด้วย gyroRead(), tofFront(), encoderLeft() ฯลฯ
 
@@ -298,6 +403,22 @@ class RobotSim {
   tofRight()    { return this.sensors?.tofRight.readCm(this._state, this._simMs) ?? 200; }
   /** ระยะหลัง (cm) */
   tofBack()     { return this.sensors?.tofBack.readCm(this._state, this._simMs) ?? 200; }
+
+  /** อ่าน sonar ตัวที่ i ที่วางไว้ใน Robot Designer (ตามตำแหน่ง+มุมจริง) → ระยะ cm */
+  sonarRead(i = 0) {
+    const arr = this._currentRobotModel?.sensors?.sonar || [];
+    const s = arr[i | 0];
+    if (!s || !this.raycaster) return 200;
+    const cm  = this._cmPerCell || 30;
+    const st  = this._state;
+    const fwd = (s.yCm || 0) / cm, perp = (s.xCm || 0) / cm;  // yCm=หน้า, xCm=ขวา
+    const ox  = st.x + fwd * Math.cos(st.dir) + perp * Math.cos(st.dir + Math.PI/2);
+    const oy  = st.y + fwd * Math.sin(st.dir) + perp * Math.sin(st.dir + Math.PI/2);
+    const ang = st.dir + (s.angle || 0) * Math.PI / 180;
+    return Math.round(this.raycaster.cast(ox, oy, ang).distCm);
+  }
+  /** จำนวน sonar ที่วางไว้ */
+  sonarCount() { return (this._currentRobotModel?.sensors?.sonar || []).length; }
 
   /** จำนวน encoder tick ล้อซ้าย */
   encoderLeft()  { return this.sensors?.encoder.readLeft()  ?? 0; }
@@ -660,6 +781,106 @@ class RobotSim {
         this.world.checkReach(cubeCx, cubeCy);
       }
     }
+
+    // ── Can physics (หุ่นคีบ — หุ่นดัน/กระป๋องกลิ้ง/ชนกำแพง/ชนกันเอง) ──
+    if (this._cans.length) this._advanceCans(dtSec);
+  }
+
+  // ── Can physics (กระป๋องที่หุ่นคีบยังไม่ได้จับ) ──────────────
+  //   หุ่นขับชน → กระป๋องถูกผลักตามความเร็วจริง (รวม inertia) แล้วกลิ้งต่อ
+  //   มี friction หยุดเอง · เด้งขอบสนาม/กำแพง/obstacle · ชนกันเองแบบ elastic
+  _advanceCans(dtSec) {
+    const CAN_DECEL = 6.5;                 // cells/s² — กระป๋องเบา กลิ้งแล้วหยุดเร็วกว่า cube
+    const bounce    = 0.12;
+    const cols = this.COLS, rows = this.ROWS;
+    const s = this._state;
+    const robotR = this._robotRadius();
+    const rv  = this.physics?.linearVelocity ?? 0;     // ความเร็วหุ่นจริง (รวม inertia)
+    const rvx = rv * Math.cos(s.dir), rvy = rv * Math.sin(s.dir);
+    const walls     = this.world?.walls     || [];
+    const obstacles = this.world?.obstacles || [];
+
+    for (const can of this._cans) {
+      if (can.held) continue;
+      can.vx = can.vx || 0; can.vy = can.vy || 0;
+
+      // ── หุ่นดันกระป๋อง (circle-circle) ──
+      const dx = can.x - s.x, dy = can.y - s.y;
+      const dist = Math.hypot(dx, dy), minD = robotR + can.r;
+      if (dist < minD && dist > 1e-6) {
+        const nx = dx / dist, ny = dy / dist;
+        can.x += nx * (minD - dist);                   // แยกไม่ให้ทับตัวหุ่น
+        can.y += ny * (minD - dist);
+        const along = rvx * nx + rvy * ny;             // ความเร็วหุ่นในทิศดันออก
+        if (along > 0) { can.vx = nx * along * 1.15; can.vy = ny * along * 1.15; }
+      } else if (dist <= 1e-6) {
+        can.x += robotR; can.vx = Math.abs(rv) + 0.5;  // ทับกึ่งกลางพอดี → ดันออกขวา
+      }
+
+      // ── friction ──
+      const spd = Math.hypot(can.vx, can.vy);
+      if (spd < 0.02) { can.vx = 0; can.vy = 0; continue; }
+      const decel = Math.min(CAN_DECEL * dtSec, spd);
+      can.vx -= (can.vx / spd) * decel;
+      can.vy -= (can.vy / spd) * decel;
+
+      let nx = can.x + can.vx * dtSec;
+      let ny = can.y + can.vy * dtSec;
+
+      // ── ขอบสนาม (เด้งเบา ๆ) ──
+      if (nx < can.r)        { nx = can.r;        can.vx =  Math.abs(can.vx) * bounce; }
+      if (ny < can.r)        { ny = can.r;        can.vy =  Math.abs(can.vy) * bounce; }
+      if (nx > cols - can.r) { nx = cols - can.r; can.vx = -Math.abs(can.vx) * bounce; }
+      if (ny > rows - can.r) { ny = rows - can.r; can.vy = -Math.abs(can.vy) * bounce; }
+
+      // ── กำแพง (line segment vs circle) ──
+      for (const wall of walls) {
+        const halfT = (wall.thickness ?? 0.07) * 0.5 + can.r;
+        const [px, py] = Physics._closestPointOnSegment(nx, ny, wall.x1, wall.y1, wall.x2, wall.y2);
+        const d = Math.hypot(nx - px, ny - py);
+        if (d < halfT && d > 1e-6) {
+          const wnx = (nx - px) / d, wny = (ny - py) / d;
+          nx += wnx * (halfT - d); ny += wny * (halfT - d);
+          const dot = can.vx * wnx + can.vy * wny;
+          if (dot < 0) { can.vx -= (1 + bounce) * dot * wnx; can.vy -= (1 + bounce) * dot * wny; }
+        }
+      }
+
+      // ── obstacle (AABB vs circle) ──
+      for (const o of obstacles) {
+        const cx = Math.max(o.x, Math.min(o.x + o.w, nx));
+        const cy = Math.max(o.y, Math.min(o.y + o.h, ny));
+        const d  = Math.hypot(nx - cx, ny - cy);
+        if (d < can.r && d > 1e-6) {
+          const onx = (nx - cx) / d, ony = (ny - cy) / d;
+          nx += onx * (can.r - d); ny += ony * (can.r - d);
+          const dot = can.vx * onx + can.vy * ony;
+          if (dot < 0) { can.vx -= (1 + bounce) * dot * onx; can.vy -= (1 + bounce) * dot * ony; }
+        }
+      }
+
+      can.x = nx; can.y = ny;
+    }
+
+    // ── can-to-can (ชนกันเอง — แยกออก + แลกความเร็วตามแนวชน) ──
+    const cans = this._cans;
+    for (let i = 0; i < cans.length; i++) {
+      const a = cans[i]; if (a.held) continue;
+      for (let j = i + 1; j < cans.length; j++) {
+        const b = cans[j]; if (b.held) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy), minD = a.r + b.r;
+        if (dist < minD && dist > 1e-6) {
+          const nx = dx / dist, ny = dy / dist, pen = (minD - dist) * 0.5;
+          a.x -= nx * pen; a.y -= ny * pen;
+          b.x += nx * pen; b.y += ny * pen;
+          const va = a.vx * nx + a.vy * ny, vb = b.vx * nx + b.vy * ny;
+          const t = (vb - va) * 0.85;                  // elastic + energy loss
+          a.vx += nx * t; a.vy += ny * t;
+          b.vx -= nx * t; b.vy -= ny * t;
+        }
+      }
+    }
   }
 
   async sleep(ms) {
@@ -846,9 +1067,11 @@ class RobotSim {
       m1: 0, m2: 0
     };
     this.trail = [];
+    this._ammo      = { front: 4, back: 4 };
+    this._kickAnims = [];
     if (this.physics) this.physics.reset();
     if (this.sensors) this.sensors.reset();
-    if (this.world)   this.world.resetMission();
+    this._clearRuntimeObstacles();
     this.draw();
   }
 
@@ -988,7 +1211,10 @@ class RobotSim {
     }
 
     // Robot
+    this._updateHeldCan();
+    this._drawCans(ctx, C);
     this._drawRobot(ctx, C);
+    this._drawHeldCan(ctx, C);   // กระป๋องที่คีบ → วาดทับแขน (ดูเหมือนถูกจับ)
 
     // Sensor overlay (line sensors)
     this._drawSensors(ctx, C);
@@ -1163,6 +1389,7 @@ class RobotSim {
       ctx.drawImage(this._robotImage, -fwdPx/2, -sidPx/2, fwdPx, sidPx);
       this._drawWheel(ctx, fwdPx, -sidPx*0.5, m1);
       this._drawWheel(ctx, fwdPx,  sidPx*0.5, m2);
+      if (model?.gripper) this._drawGripper(ctx, fwdPx, sidPx);
       this._drawFrontMarker(ctx, fwdPx, sidPx);
       ctx.restore();
       return;
@@ -1296,6 +1523,69 @@ class RobotSim {
 
     ctx.restore();
   }
+
+  /**
+   * แขนคีบ parallel-jaw (วาดในเฟรม robot-local, +X = หน้า) — อ้า/หุบจริง
+   * _gripper = true → หุบ (คีบ) · false/undefined → อ้า (ปล่อย)
+   * lerp _gripAnim ทุกเฟรมเพื่อให้ขยับนุ่มนวล
+   */
+  _drawGripper(ctx, fwdPx, sidPx) {
+    const target = this._gripper ? 0 : 1;          // 1 = อ้า, 0 = หุบ
+    if (this._gripAnim == null) this._gripAnim = target;
+    this._gripAnim += (target - this._gripAnim) * 0.3;
+    const a = this._gripAnim;
+
+    // หุบสุด = closeGap · แต่ถ้ากำลังหนีบกระป๋อง → หุบแค่พอดีเส้นผ่านศูนย์กลางกระป๋อง
+    //   (เผื่อยางปลายนิ้วนิดหน่อย) ให้ดูเหมือนกำลัง "จับ" ไม่ใช่บีบทะลุ
+    const openGap  = sidPx * 0.66, closeGap = sidPx * 0.26;
+    let gripGap = closeGap;
+    const model = this._currentRobotModel;
+    if (this._heldCan && model) {
+      const canDiaPx = (this._heldCan.r * 2) * (this._cmPerCell ?? 30) / model.widthCm * sidPx;
+      gripGap = Math.max(closeGap, Math.min(openGap, canDiaPx + 4));
+    }
+    const gap   = gripGap + (openGap - gripGap) * a;
+    const baseX = fwdPx * 0.5 - 2;
+    const len   = Math.max(8, fwdPx * 0.36);
+    const w     = Math.max(3, sidPx * 0.13);
+
+    ctx.save();
+    // ก้านเชื่อมสองนิ้ว
+    ctx.fillStyle = '#3f4a5a';
+    this._roundRect(ctx, baseX - 4, -gap/2 - w/2, 6, gap + w, 2); ctx.fill();
+    // สองนิ้ว parallel-jaw (สีส้ม) + ยางปลายนิ้ว
+    for (const s of [-1, 1]) {
+      const jy = s * gap / 2;
+      ctx.fillStyle = '#f97316'; ctx.strokeStyle = '#7c2d12'; ctx.lineWidth = 1.4;
+      this._roundRect(ctx, baseX, jy - w/2, len, w, 2.5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#1f2937'; ctx.fillRect(baseX + len - 4, jy - w/2, 4, w);
+    }
+    ctx.restore();
+  }
+
+  // ── กระป๋อง (top-view) สำหรับหุ่นคีบ ──────────────────────
+  _drawCan(ctx, can, C) {
+    const x = can.x * C, y = can.y * C, r = (can.r || 0.11) * C;
+    // ถูกคีบ = ยกลอยขึ้น → เงาเหลื่อมไกล+จาง · กระป๋องใหญ่ขึ้นนิด (perspective)
+    const lift = can.held ? 1 : 0;
+    const shOff = 2 + lift * 5, shA = lift ? 0.12 : 0.18;
+    const rr   = r * (1 + lift * 0.10);
+    ctx.fillStyle = `rgba(0,0,0,${shA})`;
+    ctx.beginPath(); ctx.ellipse(x + shOff*0.7, y + shOff, r, r * 0.9, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#9ca3af';                       // ตัวกระป๋องเงิน
+    ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#6b7280'; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = Math.max(2, rr * 0.5);  // ฉลากแดง
+    ctx.beginPath(); ctx.arc(x, y, rr * 0.56, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#e5e7eb';                       // ฝา
+    ctx.beginPath(); ctx.arc(x, y, rr * 0.32, 0, 7); ctx.fill();
+    if (can.held) {                                  // ไฮไลต์ตอนถูกคีบ
+      ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 2]);
+      ctx.beginPath(); ctx.arc(x, y, rr + 3, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  _drawCans(ctx, C)    { for (const can of this._cans) if (!can.held) this._drawCan(ctx, can, C); }
+  _drawHeldCan(ctx, C) { if (this._heldCan) this._drawCan(ctx, this._heldCan, C); }
 
   /** ลูกศรบอก "ด้านหน้า" — วาดในเฟรมที่หมุนตาม dir แล้ว (+X = หน้า) */
   _drawFrontMarker(ctx, fwdPx, sidPx) {

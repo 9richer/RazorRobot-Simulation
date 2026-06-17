@@ -122,8 +122,11 @@ const RobotConfig = (() => {
       ? ComponentResolver.resolve(_assembly, lib, 30)   // cellCm=30 (QBD 4×4, 120cm/4)
       : _fallbackResolve();
 
-    // sensor layout (ยังใช้ preset จนกว่าจะมี drag editor)
-    cfg.sensorSlots = SENSOR_LAYOUTS[_assembly.sensorLayout] || SENSOR_LAYOUTS[4];
+    // เซนเซอร์แสง: ถ้าหุ่นกำหนดเอง (model จาก registry/Designer เช่น GripperBot 8+8 = 16 ตัว)
+    //   → ใช้เซนเซอร์ของหุ่น (ไม่ทับด้วย preset) · มิฉะนั้นใช้ preset 4/6/8
+    cfg.sensorSlots = (_sim._currentRobotModel?.sensors?.line?.length)
+      ? null
+      : (SENSOR_LAYOUTS[_assembly.sensorLayout] || SENSOR_LAYOUTS[4]);
 
     _sim.setRobotConfig(cfg);
     _sim.showTrail = _assembly.showTrail !== false;

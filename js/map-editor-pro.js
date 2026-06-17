@@ -38,6 +38,7 @@ const MapEditorPro = (() => {
   let lineColor = '#111111';
   let lineWidth = 0.07;
   let zoneType  = 'zone';
+  let zoneColor = 'rgba(100,200,100,0.35)';  // สีโซนสำหรับวาดใหม่ (เลือกได้จาก toolbar)
   let startDir  = 0;
 
   let curPath   = null;         // { pts:[[x,y]...], kind:'line'|'wall', color, width }
@@ -243,12 +244,26 @@ const MapEditorPro = (() => {
     drag = null; sel = null; selHandle = null;
     penning = false; curStroke = null;
     _syncToolUI();
+    _updZoneAnalog();   // โชว์ค่า analog เริ่มต้นเมื่อเข้าเครื่องมือ zone/ellipse
     draw();
   }
   function setSmoothing(v) { smoothing = +v; }
   function setSnap(v)        { snapStep = +v; _syncStatus(); }
   function toggleGrid()      { showGrid = !showGrid; _syncToolbarToggles(); draw(); }
-  function setZoneType(v)    { zoneType = v; }
+  function setZoneType(v)    {
+    zoneType = v;
+    zoneColor = ZONE_COLORS[v] || zoneColor;        // เปลี่ยนประเภท → ตั้งสีดีฟอลต์ของประเภทนั้น
+    const ci = document.getElementById('mep-zone-color'); if (ci) ci.value = _hexOf(zoneColor);
+    _updZoneAnalog();
+    if (sel?.type === 'zone') { pushUndo(); world.zones[sel.index].type = v; world.zones[sel.index].color = zoneColor; draw(); _syncProps(); }
+  }
+  // เลือกสีโซนเอง (override สีตามประเภท) — เก็บเป็น rgba คง alpha ให้โปร่งเหมือนเดิม
+  function setZoneColor(v)   {
+    zoneColor = _hex2rgba(v, 0.4);
+    const ci = document.getElementById('mep-zone-color'); if (ci) ci.value = _hexOf(zoneColor);
+    _updZoneAnalog();
+    if (sel?.type === 'zone') { pushUndo(); world.zones[sel.index].color = zoneColor; draw(); _syncProps(); }
+  }
   function setLineColor(v)   { lineColor = v; if (sel?.type === 'line') { pushUndo(); world.lineTracks[sel.index].color = v; draw(); } }
   function setLineWidth(v)   { lineWidth = +v; }
   function setStartDir(deg)  { startDir = deg * Math.PI / 180; if (world) { world.startDir = startDir; } _syncDirUI(); draw(); }
@@ -334,10 +349,10 @@ const MapEditorPro = (() => {
       if (w < 0.25 && h < 0.25) { w = h = 1; }
       pushUndo();
       if (drag.shape === 'ellipse') {
-        world.addZone(x, y, w, h, { type: zoneType, color: ZONE_COLORS[zoneType], label: zoneType.toUpperCase() });
+        world.addZone(x, y, w, h, { type: zoneType, color: zoneColor, label: zoneType.toUpperCase() });
         world.zones[world.zones.length - 1].shape = 'ellipse';
       } else if (tool === 'zone') {
-        world.addZone(x, y, w, h, { type: zoneType, color: ZONE_COLORS[zoneType], label: zoneType.toUpperCase() });
+        world.addZone(x, y, w, h, { type: zoneType, color: zoneColor, label: zoneType.toUpperCase() });
       } else {
         world.addObstacle(x, y, w, h);
       }
@@ -769,6 +784,8 @@ const MapEditorPro = (() => {
 
     const data = JSON.parse(world.toJSON());
     data._isWorld = true; data.name = name; data.cols = cols; data.rows = rows;
+    // อย่าบันทึกลูกบาศก์ที่ปล่อยระหว่างทดสอบโค้ดเข้าไปในสนาม
+    data.obstacles = (data.obstacles || []).filter(o => !o._kicked);
 
     if (typeof CUSTOM_TRACKS !== 'undefined') CUSTOM_TRACKS[key] = data;
     try {
@@ -944,6 +961,26 @@ const MapEditorPro = (() => {
     const m = hex.replace('#',''); const p = i => parseInt(m.slice(i,i+2),16) || 0;
     return `rgba(${p(0)},${p(2)},${p(4)},${a})`;
   }
+  // ค่าที่เซนเซอร์แสงจะอ่านจากสีโซน (0–1023) — สูตรเดียวกับ sim (อิง RGB ไม่สน alpha)
+  // ดำ≈0 · เขียวดีฟอลต์≈637 · เหลือง≈906 · ขาว≈1023  → ตรงสเกล RAZOR-S3 (MCP3008)
+  function _zoneAnalog(color) {
+    let r, g, b;
+    const m = String(color).match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+    if (m) { r = +m[1]; g = +m[2]; b = +m[3]; }
+    else if (color[0] === '#') {
+      const h = color.slice(1);
+      if (h.length >= 6)      { r = parseInt(h.slice(0,2),16); g = parseInt(h.slice(2,4),16); b = parseInt(h.slice(4,6),16); }
+      else if (h.length === 3){ r = parseInt(h[0]+h[0],16);    g = parseInt(h[1]+h[1],16);    b = parseInt(h[2]+h[2],16); }
+      else return null;
+    } else return null;
+    if ([r,g,b].some(Number.isNaN)) return null;
+    return Math.round((0.299*r + 0.587*g + 0.114*b) / 255 * 1023);
+  }
+  // อัปเดตป้ายค่า analog สดข้าง color picker ของเครื่องมือ zone
+  function _updZoneAnalog() {
+    const el = document.getElementById('mep-zone-analog');
+    if (el) { const v = _zoneAnalog(zoneColor); el.textContent = (v == null ? '—' : v); }
+  }
 
   /** แก้คุณสมบัติวัตถุที่เลือกจาก Properties panel (มี undo) */
   function prop(field, value) {
@@ -982,6 +1019,7 @@ const MapEditorPro = (() => {
       h += `<div class="mep-props-row">ประเภท <select onchange="${P('type')}">` +
         ['zone','start','finish','danger','checkpoint','bonus'].map(t => `<option value="${t}" ${o.type===t?'selected':''}>${t}</option>`).join('') + `</select></div>`;
       h += `<div class="mep-props-row">สี <input type="color" value="${_hexOf(o.color)}" onchange="${P('color')}"></div>`;
+      h += `<div class="mep-props-row mep-analog-readout" title="ค่าที่เซนเซอร์แสงอ่านจากโซนนี้ (RAZOR-S3 · 0–1023)">💡 เซนเซอร์อ่าน ≈ <b>${_zoneAnalog(o.color) ?? '—'}</b> /1023</div>`;
       h += `<div class="mep-props-row">ป้าย <input type="text" value="${esc(o.label)}" onchange="${P('label')}" style="flex:1;min-width:0"></div>`;
     }
     if (sel.type === 'zone' || sel.type === 'obstacle') {
@@ -1017,7 +1055,7 @@ const MapEditorPro = (() => {
   return {
     open, close, setTool, setSnap, toggleGrid, zoomIn, zoomOut, zoomFit: fitToView,
     undo, redo, save, exportJSON, importJSON, newMap, applyFieldSize,
-    setZoneType, setLineColor, setLineWidth, setStartDir, setSmoothing, setLineSmooth,
+    setZoneType, setZoneColor, setLineColor, setLineWidth, setStartDir, setSmoothing, setLineSmooth,
     prop, finishPath, closePath, deleteSelected, refreshSavedList,
     loadRefImage, setRefOpacity, toggleRefLock, fitRef, removeRef, toggleLayer, addPreset,
     // debug/inspection (ใช้ตอนทดสอบ — ไม่กระทบผู้ใช้)

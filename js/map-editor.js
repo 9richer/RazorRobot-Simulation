@@ -790,7 +790,7 @@ const MapEditor = (() => {
       _isWorld:true, name, cols:COLS, rows:ROWS,
       walls:JSON.parse(JSON.stringify(world.walls)),
       zones:JSON.parse(JSON.stringify(world.zones)),
-      obstacles:JSON.parse(JSON.stringify(world.obstacles)),
+      obstacles:JSON.parse(JSON.stringify(world.obstacles)).filter(o => !o._kicked),
       targets:JSON.parse(JSON.stringify(world.targets)),
       checkpoints:JSON.parse(JSON.stringify(world.checkpoints)),
       lineTracks:JSON.parse(JSON.stringify(world.lineTracks)),

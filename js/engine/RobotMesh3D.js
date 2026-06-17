@@ -12,7 +12,10 @@
 
 class RobotMesh3D {
 
-  static build(THREE) {
+  static build(THREE, model = null) {
+    // หุ่นคีบ → builder เฉพาะ (Tiger เหลือง-ดำ 2WD + 8+8 เซนเซอร์ + แขนคีบ) ให้ตรงกับ 2D
+    if (model && model.gripper) return RobotMesh3D._buildGripper(THREE, model);
+
     const G = new THREE.Group();
 
     const std = (color, rough=0.65, metal=0.15) =>
@@ -174,12 +177,9 @@ class RobotMesh3D {
     const launcherFront = LauncherMesh3D.build(THREE, 4);
     const launcherBack  = LauncherMesh3D.build(THREE, 4);
 
-    // ติดตั้ง launcher หน้า
     launcherFront.group.position.set(0, 0, 0.300);
     launcherFront.group.rotation.y = 0;        // หันหน้า +Z
     G.add(launcherFront.group);
-
-    // ติดตั้ง launcher หลัง (หมุน 180° รอบ Y)
     launcherBack.group.position.set(0, 0, -0.300);
     launcherBack.group.rotation.y = Math.PI;   // หันหลัง -Z
     G.add(launcherBack.group);
@@ -193,6 +193,7 @@ class RobotMesh3D {
       statusLed: ledG,
       irDots,
       launcherFront, launcherBack,
+      nominal: { w: 0.60, l: 0.55 },   // ขนาด chassis (units) → Renderer3D สเกลให้พอดีสนาม
 
       update(m1, m2, running, kickFtrig, kickBtrig) {
         // wheels spin
@@ -207,11 +208,9 @@ class RobotMesh3D {
           ir.material.emissiveIntensity = running
             ? 0.8 + 0.3*Math.sin(performance.now()/70) : 0.05;
 
-        // kick triggers
+        // kick triggers + launcher animations
         if (kickFtrig) launcherFront.triggerKick();
         if (kickBtrig) launcherBack.triggerKick();
-
-        // launcher animations
         launcherFront.update();
         launcherBack.update();
       },
@@ -222,6 +221,146 @@ class RobotMesh3D {
         launcherFront.reset();
         launcherBack.reset();
       },
+    };
+  }
+
+  // ════════════════════════════════════════════════════════
+  //  GRIPPER ROBOT — Tiger เหลือง-ดำ 2WD ให้ตรงกับสปไรต์ 2D
+  //    (chassis เหลือง + hazard stripe ดำ · 2 ล้อข้าง · แผงดำกลาง
+  //     · แบต LiPo · MCU เขียว · IR 8 หน้า + 8 หลัง · แขนคีบ parallel-jaw)
+  //    +Z = หน้า, +X = ขวา
+  // ════════════════════════════════════════════════════════
+  static _buildGripper(THREE, model) {
+    const G = new THREE.Group();
+    const std = (color, rough=0.65, metal=0.15) =>
+      new THREE.MeshStandardMaterial({ color, roughness:rough, metalness:metal });
+    const emit = (color, emissive, intensity=1.0) =>
+      new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity:intensity,
+        roughness:0.4, metalness:0.1 });
+    const BOX = (w,h,d) => new THREE.BoxGeometry(w,h,d);
+    const CYL = (rt,rb,h,s=16) => new THREE.CylinderGeometry(rt,rb,h,s);
+    const add = (geo, mat, x=0,y=0,z=0, rx=0,ry=0,rz=0) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x,y,z); m.rotation.set(rx,ry,rz);
+      m.castShadow = m.receiveShadow = true; G.add(m); return m;
+    };
+
+    const PAL = {
+      body   : std(0xfacc15, 0.55, 0.12),   // ตัวถังเหลือง (Tiger)
+      black  : std(0x1c1917, 0.80, 0.10),   // ดำ (stripe / deck / มอเตอร์)
+      deck   : std(0x0a0a0a, 0.85, 0.05),
+      mcu    : std(0x0c2a12, 0.75, 0.10),   // บอร์ดเขียวเข้ม
+      batt   : std(0x161616, 0.70, 0.10),
+      wheel  : std(0x111827, 0.92, 0.02),
+      hub    : std(0x6b7280, 0.22, 0.78),
+      screw  : std(0xfde047, 0.30, 0.40),   // รู mount เหลือง
+      jaw    : std(0xf97316, 0.50, 0.20),   // นิ้วคีบส้ม
+      pad    : std(0x1f2937, 0.85, 0.05),
+      wrist  : std(0x3f4a5a, 0.60, 0.30),
+      irLed  : emit(0xff5252, 0xcc0000, 1.0),
+      ledG   : emit(0x4ade80, 0x16a34a, 1.2),
+      marker : emit(0x22d3ee, 0x0e7490, 0.8),
+    };
+
+    // มิติ (cell→3D units): กว้าง(X)=0.52, ยาว(Z)=0.58  (≈ 18×20 cm)
+    const HW = 0.26, HL = 0.29;
+
+    // ── 1. CHASSIS เหลือง + hazard stripe ดำ หน้า/หลัง ──
+    add(BOX(HW*2, 0.055, HL*2), PAL.body, 0, 0.045, 0);
+    add(BOX(HW*2+0.01, 0.058, 0.05), PAL.black, 0, 0.047,  HL-0.045);   // stripe หน้า
+    add(BOX(HW*2+0.01, 0.058, 0.05), PAL.black, 0, 0.047, -(HL-0.045)); // stripe หลัง
+    // รู mount เหลืองมุม
+    for (const sx of [-1,1]) for (const sz of [-1,1])
+      add(CYL(0.014,0.014,0.012,10), PAL.screw, sx*(HW-0.04), 0.076, sz*(HL-0.06));
+
+    // ── 2. แผงอิเล็กทรอนิกส์ดำกลาง + MCU เขียว + แบต ──
+    add(BOX(HW*1.5, 0.022, HL*1.55), PAL.deck, 0, 0.078, 0);
+    add(BOX(0.16, 0.018, 0.18), PAL.mcu,  0.02, 0.092, 0);      // MCU
+    add(BOX(0.10, 0.030, 0.20), PAL.batt, -0.13, 0.095, 0);     // LiPo
+    const ledG = add(CYL(0.008,0.008,0.008,8), PAL.ledG, 0.08, 0.104, -0.05);
+
+    // ── 3. มอเตอร์ดำ + 2 ล้อข้าง (2WD) ──
+    const wheelsL = [], wheelsR = [];
+    const buildWheel = (cx) => {
+      const wg = new THREE.Group(); wg.position.set(cx, 0.072, 0);
+      const tyre = new THREE.Mesh(new THREE.TorusGeometry(0.072,0.026,10,24), PAL.wheel);
+      tyre.rotation.y = Math.PI/2; tyre.castShadow = true; wg.add(tyre);
+      const rim = new THREE.Mesh(CYL(0.05,0.05,0.034,18), PAL.hub);
+      rim.rotation.z = Math.PI/2; wg.add(rim);
+      const hub = new THREE.Mesh(CYL(0.014,0.014,0.04,8), PAL.screw);
+      hub.rotation.z = Math.PI/2; wg.add(hub);
+      G.add(wg); return wg;
+    };
+    for (const side of [-1,1]) add(BOX(0.05,0.05,0.16), PAL.black, side*(HW-0.02), 0.07, 0);
+    wheelsL.push(buildWheel(-(HW+0.03)));
+    wheelsR.push(buildWheel(+(HW+0.03)));
+
+    // ── 4. IR sensor bars 8 หน้า + 8 หลัง (แถบดำ + จุดแดง) ──
+    const irDots = [];
+    const irBar = (zEdge) => {
+      add(BOX(HW*1.7, 0.016, 0.045), PAL.black, 0, 0.040, zEdge);  // แถบดำ
+      for (let i = 0; i < 8; i++) {
+        const x = (i - 3.5) / 3.5 * (HW*0.8);
+        irDots.push(add(CYL(0.0075,0.0075,0.006,8), PAL.irLed.clone(), x, 0.038, zEdge+0.001));
+      }
+    };
+    irBar(+(HL+0.005));   // หน้า
+    irBar(-(HL+0.005));   // หลัง
+
+    // direction marker (ลูกศรหน้า) — top-view สามเหลี่ยม
+    add(new THREE.ConeGeometry(0.045, 0.07, 3), PAL.marker, 0, 0.085, HL+0.05, Math.PI/2, Math.PI, 0);
+
+    // ── 5. แขนคีบ parallel-jaw หน้า (+Z) — อ้า/หุบจริง ──
+    const arm = new THREE.Group();
+    const wrist = new THREE.Mesh(BOX(0.12, 0.05, 0.05), PAL.wrist);
+    wrist.position.set(0, 0.066, HL+0.01); wrist.castShadow = true; arm.add(wrist);
+    const mkFinger = () => {
+      const fg = new THREE.Group();
+      const bar = new THREE.Mesh(BOX(0.035, 0.045, 0.17), PAL.jaw);
+      bar.position.set(0, 0.066, HL+0.12); bar.castShadow = true; fg.add(bar);
+      const pad = new THREE.Mesh(BOX(0.045, 0.05, 0.035), PAL.pad);
+      pad.position.set(0, 0.066, HL+0.205); fg.add(pad);
+      return fg;
+    };
+    const fL = mkFinger(), fR = mkFinger();
+    arm.add(fL); arm.add(fR); G.add(arm);
+
+    const OPEN = 0.34, CLOSE = 0.11, HOLD = 0.20;
+    let gripAnim = 1;
+    const applyGrip = (gap) => { fL.position.x = -gap/2; fR.position.x = +gap/2; };
+    applyGrip(OPEN);
+    const gripper = {
+      group: arm,
+      setState(closed, hasCan) {
+        const target = closed ? 0 : 1;
+        gripAnim += (target - gripAnim) * 0.3;
+        const lo = hasCan ? HOLD : CLOSE;
+        applyGrip(lo + (OPEN - lo) * gripAnim);
+      },
+    };
+
+    return {
+      group: G,
+      wheelsL, wheelsR,
+      statusLed: ledG,
+      irDots,
+      launcherFront: null, launcherBack: null,
+      gripper,
+      nominal: { w: HW*2, l: HL*2 },   // ขนาด chassis (units) → Renderer3D สเกลให้พอดีสนาม
+
+      update(m1, m2, running, kickFtrig, kickBtrig, gripClosed, hasCan) {
+        const sL = (m1/100)*0.16, sR = (m2/100)*0.16;
+        for (const w of wheelsL) w.rotation.x += sL;
+        for (const w of wheelsR) w.rotation.x += sR;
+        ledG.material.emissiveIntensity = running
+          ? 0.7 + 0.5*Math.sin(performance.now()/110) : 0.08;
+        for (const ir of irDots)
+          ir.material.emissiveIntensity = running
+            ? 0.8 + 0.3*Math.sin(performance.now()/70) : 0.05;
+        gripper.setState(gripClosed, hasCan);
+      },
+
+      triggerKickF() {}, triggerKickB() {}, reset() {},
     };
   }
 }

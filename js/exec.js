@@ -127,6 +127,14 @@ class Executor {
     // Sim-to-Real: รีเซ็ตแบตเต็ม + reseed RNG ทุกครั้งที่ Run → noise/แบต เกิดซ้ำได้ (deterministic)
     if (typeof RealismModel !== 'undefined') RealismModel.resetRun();
 
+    // หุ่นคีบ: คายมือ + คืนกระป๋องกลับตำแหน่งเริ่มต้น ทุกครั้งที่ Run (เริ่มจากสถานะมาตรฐาน)
+    if (this.sim.resetGripper) this.sim.resetGripper();
+    else if (this.sim.resetCans) this.sim.resetCans();
+
+    // เดินตามเส้น PID: ล้าง integral/prevErr ทุกครั้งที่ Run (กัน windup ค้างจากรอบก่อน)
+    this._lineI = 0;
+    this._linePrevErr = 0;
+
     // Load Arduino constants
     for (const [k, v] of Object.entries(ARDUINO_GLOBALS)) this.global.define(k, v);
 
@@ -456,6 +464,38 @@ class Executor {
       // ── Launcher ───────────────────────────────────────────
       async kickF() { if(sim.kickF) sim.kickF(); await sim.sleep(300); },
       async kickB() { if(sim.kickB) sim.kickB(); await sim.sleep(300); },
+
+      // ── Gripper (หุ่นคีบกระป๋อง) ─────────────────────────────
+      async gripClose() { sim.gripClose?.(); await sim.sleep(300); },
+      async gripOpen()  { sim.gripOpen?.();  await sim.sleep(300); },
+
+      // ── Line array 8-ch + PID (เดินตามเส้น) ──────────────────
+      linePos()  { return self._linePos([14,15,16,17,18,19,20,21]); },   // A0–A7 หน้า
+      linePosB() { return self._linePos([22,23,24,25,26,27,28,29]); },   // A8–A15 หลัง
+      onLine()   { return [14,15,16,17,18,19,20,21].some(p => sim.analogRead(p) < 400) ? 1 : 0; },
+      /** เดินตามเส้น PID เต็ม (P+I+D) แบบ razorS3 — 1 สเต็ป ใช้ในลูป forever */
+      async lineFollow([speed=60, kp=0.6, ki=0, kd=0.1]) {
+        const sp  = +speed || 60;
+        const err = self._linePos([14,15,16,17,18,19,20,21]);   // -100..100 (0=กลาง)
+        // PID แบบ razorS3: integral สะสม (clamp กัน windup) + derivative + state ต่อเนื่องระหว่าง loop
+        self._lineI = Math.max(-100, Math.min(100, (self._lineI || 0) + err * 0.01));
+        const deriv = (err - (self._linePrevErr || 0)) / 0.01;
+        self._linePrevErr = err;
+        const corr = ((+kp || 0.6) * err + (+ki || 0) * self._lineI + (+kd || 0) * deriv) / 100 * sp;
+        sim.setMotors(
+          Math.max(-100, Math.min(100, sp + corr)),
+          Math.max(-100, Math.min(100, sp - corr))
+        );
+        await sim.sleep(8);
+      },
+      // ── ตามเส้น + ไจโร (เดิน 1 ช่วงเวลา) — รวม PID เส้น + heading-hold ไจโร ──
+      //   args: (dir, ทิศ, ความเร็วต้น, speed, time, KPเส้น, KDเส้น, KPไจโร, KDไจโร, เร่ง, ชะลอ)
+      async lineGyroDir([dir=1,angle=0,startSpeed=30,spd=50,timeMs=1000,kpL=0.5,kdL=2,kpG=0.8,kdG=0.1,rampUp=0,rampDown=0]) {
+        await self._lineGyroMove(+dir,+angle,+spd,+timeMs,+kpL,+kdL,+kpG,+kdG,+rampUp,+rampDown,+startSpeed);
+      },
+      async lineGyroVal([dir=1,angle=0,startSpeed=30,spd=50,timeMs=1000,kpL=0.5,kdL=2,kpG=0.8,kdG=0.1,rampUp=0,rampDown=0]) {
+        await self._lineGyroMove(+dir,+angle,+spd,+timeMs,+kpL,+kdL,+kpG,+kdG,+rampUp,+rampDown,+startSpeed);
+      },
       async tone([pin, freq, dur=200]) { sim.playBeep(freq, dur); if (dur) await sim.sleep(dur); },
       noTone() {},
 
@@ -591,6 +631,10 @@ class Executor {
         if (!sim.raycaster) return 200;
         return sim.raycaster.cast(sim._state.x, sim._state.y, sim._state.dir + angle*Math.PI/180).distCm;
       },
+      /** อ่าน sonar ตัวที่ i ที่วางไว้ใน Robot Designer (cm) */
+      sonar([i=0])         { return sim.sonarRead ? sim.sonarRead(i|0) : 200; },
+      /** จำนวน sonar ที่ติดตั้ง */
+      sonarCount()         { return sim.sonarCount ? sim.sonarCount() : 0; },
 
       // ── Encoder ───────────────────────────────────────────
       /** tick ล้อซ้าย (สะสมจาก encoderReset()) */
@@ -649,6 +693,19 @@ class Executor {
     return builtins;
   }
 
+  // ── Line array → ตำแหน่งเส้น (weighted, -100..100) ─────────
+  //   ดำ (มีเส้น) = ค่า analog ต่ำ → 1023-v สูง → ถ่วงน้ำหนักตามตำแหน่งเซนเซอร์
+  _linePos(pins) {
+    let num = 0, den = 0;
+    pins.forEach((p, i) => {
+      const dark = 1023 - this.sim.analogRead(p);   // มีเส้น = สูง
+      const w = Math.max(0, dark - 500);            // เฉพาะที่เข้มพอ
+      num += w * (i - 3.5);                          // center ระหว่างเซนเซอร์ 4-5
+      den += w;
+    });
+    return den < 1 ? 0 : (num / den) / 3.5 * 100;   // -100(ซ้าย)..+100(ขวา)
+  }
+
   // ── RAZORS3 PID Move helper ────────────────────────────────
   // dir:         +1=เดินหน้า, -1=ถอยหลัง
   // targetAngle: มุมที่ต้อง lock (องศา) อิงจาก gyroZero ตอน Run
@@ -660,13 +717,16 @@ class Executor {
     const sim = this.sim;
     const startMs = sim._simMs;
     let integral = 0, prevErr = 0;
+    // wrap error ให้อยู่ช่วง ±180 (มุมสั้นสุด) — gyro เป็นค่าสะสม และ targetAngle
+    // อาจอยู่คนละฝั่งของ 0°/360° ถ้าลบตรงๆ จน |err|>180 หุ่นจะหมุนวนทางยาว (ผิดทาง)
+    const norm = a => { while (a > 180) a -= 360; while (a < -180) a += 360; return a; };
 
     while ((sim._simMs - startMs) < timeMs) {
       const elapsed = sim._simMs - startMs;
       const remain  = timeMs - elapsed;
 
-      // ── PID correction (เหมือนเดิม) ──
-      const err   = sim.gyroRead() - targetAngle;
+      // ── PID correction (wrap มุมสั้นสุด เหมือน LINE_MOVE / เลี้ยว) ──
+      const err   = norm(sim.gyroRead() - targetAngle);
       integral    = Math.max(-50, Math.min(50, integral + err * 0.01));
       const deriv = (err - prevErr) / 0.01;
       const corr  = kp * err + ki * integral + kd * deriv;
@@ -690,6 +750,52 @@ class Executor {
       sim.setMotors(
         Math.max(-100, Math.min(100, dir * base - corr)),
         Math.max(-100, Math.min(100, dir * base + corr))
+      );
+      await sim.sleep(10);
+    }
+    sim.setMotors(0, 0);
+  }
+
+  // ── ตามเส้น + ไจโร (line PID + heading-hold ไจโร + เร่ง/ชะลอ) ──
+  //   เดินตามเส้นด้วย PID เส้น (kpL/kdL) พร้อมยึดทิศด้วยไจโร (kpG/kdG):
+  //     เส้นอยู่ → line นำ (error เส้นใหญ่) · เส้นหาย → linePos≈0 → ไจโรพาตรงตาม targetAngle
+  //   dir +1=หน้า(เซนเซอร์หน้า) -1=หลัง(เซนเซอร์หลัง) · soft start/stop เหมือน MOVE
+  async _lineGyroMove(dir, targetAngle, spd, timeMs, kpL, kdL, kpG, kdG,
+                      rampUp = 0, rampDown = 0, startSpeed = 30) {
+    const sim = this.sim;
+    const startMs = sim._simMs;
+    const norm = a => { while (a > 180) a -= 360; while (a < -180) a += 360; return a; };
+    const pins = dir >= 0 ? [14,15,16,17,18,19,20,21] : [22,23,24,25,26,27,28,29];
+    // init prev = ค่าอ่านแรก → derivative เฟรมแรก = 0 (กันกระชากตอนเริ่ม)
+    let prevLine = this._linePos(pins);
+    let prevGyro = norm(sim.gyroRead() - targetAngle);
+
+    while ((sim._simMs - startMs) < timeMs) {
+      const elapsed = sim._simMs - startMs;
+      const remain  = timeMs - elapsed;
+
+      // PID เส้น: ตำแหน่ง -100(ซ้าย)..+100(ขวา) · +err → เลี้ยวขวา (ซ้ายเร็ว)
+      const lineErr   = this._linePos(pins);
+      const lineDeriv = (lineErr - prevLine) / 0.01;  prevLine = lineErr;
+      const lineCorr  = (kpL * lineErr + kdL * lineDeriv) / 100 * spd;
+
+      // PID ไจโร: err = ทิศปัจจุบัน − ทิศเป้า · err>0 (เบี้ยวขวา) → เลี้ยวซ้าย
+      const gyroErr   = norm(sim.gyroRead() - targetAngle);
+      const gyroDeriv = (gyroErr - prevGyro) / 0.01;  prevGyro = gyroErr;
+      const gyroCorr  = kpG * gyroErr + kdG * gyroDeriv;
+
+      // base speed + soft start/stop (เหมือน MOVE)
+      let base = spd;
+      if (rampUp > 0 && elapsed < rampUp) base = startSpeed + (spd - startSpeed) * (elapsed / rampUp);
+      if (rampDown > 0 && remain < rampDown && remain > 0) {
+        const rd = Math.max(0, Math.min(1, remain / rampDown));
+        base = 10 + (spd - 10) * rd;
+      }
+
+      // M1=ซ้าย, M2=ขวา · line (+ซ้าย) ต่างเครื่องหมายกับ gyro (−ซ้าย)
+      sim.setMotors(
+        Math.max(-100, Math.min(100, dir * base + lineCorr - gyroCorr)),
+        Math.max(-100, Math.min(100, dir * base - lineCorr + gyroCorr))
       );
       await sim.sleep(10);
     }

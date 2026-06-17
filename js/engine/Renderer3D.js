@@ -420,9 +420,10 @@ class Renderer3D {
   // ─────────────────────────────────────────────────────────
   // Robot mesh
   // ─────────────────────────────────────────────────────────
-  _buildRobotMesh() {
-    // ใช้ RobotMesh3D — mesh ที่ตรงกับหุ่นจริง
-    const robot = RobotMesh3D.build(window.THREE);
+  _buildRobotMesh(model) {
+    // ใช้ RobotMesh3D — mesh ที่ตรงกับหุ่นจริง (launcher หรือ gripper ตาม model)
+    const m = model ?? this.sim?._currentRobotModel ?? null;
+    const robot = RobotMesh3D.build(window.THREE, m);
     this.robotGroup  = robot.group;
     this._wheelsL    = robot.wheelsL;
     this._wheelsR    = robot.wheelsR;
@@ -430,7 +431,39 @@ class Renderer3D {
     this._irDots     = robot.irDots;
     this._robotUpdate = robot.update.bind(robot);
     this._robotMesh  = robot;
+    this._builtModelId = m?.id ?? null;
+
+    // ── สเกลหุ่นให้ "พอดีสนาม": ขนาดจริง(cm) ÷ cmPerCell = ขนาดเป็น cell-units ──
+    //   (mesh สร้างขนาดตายตัว → สเกล X/Z ตาม footprint จริง, Y ตาม geomean ให้ดูสมส่วน)
+    const cm  = this.sim?._cmPerCell || 30;
+    const nom = robot.nominal || { w: 0.60, l: 0.55 };
+    if (m && nom.w > 0 && nom.l > 0) {
+      const sX = (m.widthCm  / cm) / nom.w;   // กว้าง (ซ้าย-ขวา) → X
+      const sZ = (m.heightCm / cm) / nom.l;   // ยาว  (หน้า-หลัง) → Z
+      const sY = Math.sqrt(sX * sZ);          // สูง: geomean ให้สัดส่วนดูธรรมชาติ
+      this.robotGroup.scale.set(sX, sY, sZ);
+    }
+    // วัดจุดล่างสุด (หลังสเกล) → ใช้ยกหุ่นให้ล้อแตะพื้นพอดี (แทนค่าคงที่ 0.035 เดิม)
+    const THREE = window.THREE;
+    const box = new THREE.Box3().setFromObject(this.robotGroup);
+    this._robotGroundY = Number.isFinite(box.min.y) ? -box.min.y : 0.035;
+
     this.scene.add(this.robotGroup);
+  }
+
+  /** สลับ mesh หุ่น 3D ให้ตรงกับ model ที่เลือก (เรียกตอนเปลี่ยนหุ่น / เปิด 3D) */
+  rebuildRobot(model) {
+    if (!this._ready || !window.THREE) return;
+    const m = model ?? this.sim?._currentRobotModel ?? null;
+    if ((m?.id ?? null) === this._builtModelId && this.robotGroup) return;  // ไม่เปลี่ยน → ข้าม
+    if (this.robotGroup) {
+      this.scene.remove(this.robotGroup);
+      this.robotGroup.traverse(o => {
+        if (o.geometry) o.geometry.dispose?.();
+        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(mat => mat.dispose?.());
+      });
+    }
+    this._buildRobotMesh(m);
   }
 
   _buildTrailMesh() {
@@ -478,14 +511,14 @@ class Renderer3D {
     while (dDir >  Math.PI) dDir -= Math.PI * 2;
     while (dDir < -Math.PI) dDir += Math.PI * 2;
     this._robotDir += dDir * Math.min(1, dt * 22);
-    // Y = 0.035 → ยกล้อให้แตะพื้นพอดี (wheel bottom = 0.070-0.105 = -0.035 → +0.035 = 0)
-    this.robotGroup.position.set(this._robotPosX, 0.035, this._robotPosZ);
+    // ยกหุ่นให้ล้อแตะพื้นพอดี — ใช้จุดล่างสุดที่วัดไว้ (รองรับการสเกลตามสนาม)
+    this.robotGroup.position.set(this._robotPosX, this._robotGroundY ?? 0.035, this._robotPosZ);
     this.robotGroup.rotation.y = Math.PI / 2 - this._robotDir;  // Z=y: forward=(cos,0,+sin) → rot=PI/2-dir
     const running = Math.abs(s.m1) > 2 || Math.abs(s.m2) > 2;
     const kickF = this.sim._pendingKickF; if (kickF) this.sim._pendingKickF = false;
     const kickB = this.sim._pendingKickB; if (kickB) this.sim._pendingKickB = false;
     if (this._robotUpdate) {
-      this._robotUpdate(s.m1, s.m2, running, kickF, kickB);
+      this._robotUpdate(s.m1, s.m2, running, kickF, kickB, !!this.sim._gripper, !!this.sim._heldCan);
     } else {
       // fallback
       const spdL = (s.m1 / 100) * 0.14;
@@ -713,6 +746,10 @@ class Renderer3D {
       return;
     }
     this.renderer.domElement.style.display = 'block';
+    // หุ่นเปลี่ยนตั้งแต่ build ล่าสุด? → สร้าง mesh ใหม่ให้ตรง (launcher ↔ gripper)
+    if ((this.sim?._currentRobotModel?.id ?? null) !== this._builtModelId) {
+      this.rebuildRobot(this.sim?._currentRobotModel ?? null);
+    }
     // reset trail
     this._trailCount = 0; this._trailHead = 0;
     this._trailLastX = -999; this._trailLastZ = -999;

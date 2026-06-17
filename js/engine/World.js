@@ -168,7 +168,8 @@ class World {
   }
 
   static fromJSON(json) {
-    const d = typeof json === 'string' ? JSON.parse(json) : json;
+    // deep-clone — กัน kickF/kickB mutate array ใน CUSTOM_TRACKS โดยตรง
+    const d = typeof json === 'string' ? JSON.parse(json) : JSON.parse(JSON.stringify(json));
     const w = new World(d.cols ?? 8, d.rows ?? 4);
     Object.assign(w, {
       walls: d.walls || [], zones: d.zones || [],

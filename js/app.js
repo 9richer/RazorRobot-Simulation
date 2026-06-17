@@ -1370,6 +1370,12 @@ function init() {
   // ── Block Editor (Blockly) ─────────────────────────────────
   if (typeof BlockEditor !== 'undefined') {
     BlockEditor.init(editor);
+    // สลับเมนูบล็อกให้ตรงกับหุ่นที่บันทึกไว้ (หลัง workspace + robot id พร้อม)
+    setTimeout(() => {
+      const rid = _selectedRobotId || 'razor_v1';
+      const m = typeof getRobotModel === 'function' ? getRobotModel(rid) : null;
+      if (m && BlockEditor.rebuildToolbox) BlockEditor.rebuildToolbox(m);
+    }, 80);
   }
 
   // ใช้โหมด editor ที่บันทึกไว้ (ดีฟอลต์ = blocks) หลัง BlockEditor พร้อม
@@ -1623,16 +1629,12 @@ function init() {
   if (typeof RealismSettings !== 'undefined') RealismSettings.init(sim);
   document.getElementById('btn-robot-config').addEventListener('click', () => RobotConfig.open());
 
-  // ── Robot Selector: โหลด model ที่บันทึกไว้ ─────────────────
+  // ── Robot Selector: restore หุ่นที่ใช้ล่าสุด (sim + เมนูบล็อก + เซนเซอร์) ──
   {
     const savedRobotId = localStorage.getItem(ROBOT_LS_KEY) || 'razor_v1';
     const savedModel   = typeof getRobotModel === 'function' ? getRobotModel(savedRobotId) : null;
-    if (savedModel) {
-      sim.applyRobotModel(savedModel);
-      const sbRobot = document.getElementById('sb-robot');
-      if (sbRobot) sbRobot.textContent = '🤖 ' + savedModel.name;
-      _updateSensorLabelsUI(savedModel);
-    }
+    if (savedModel) _applyRobotModelFull(savedModel, { log:false });
+    // เมนูบล็อก rebuild อีกครั้งหลัง Blockly workspace พร้อม (ดู setTimeout หลัง BlockEditor.init)
   }
 
 }
@@ -1692,7 +1694,8 @@ function _renderRobotCards() {
       ${isActive ? '<div class="rs-card-badge">✓ ใช้งาน</div>' : ''}
     `;
     card.addEventListener('click', () => {
-      _selectedRobotId = m.id;
+      const model = (typeof getRobotModel === 'function' ? getRobotModel(m.id) : null) || m;
+      _applyRobotModelFull(model);   // คลิกการ์ด = ใช้งานทันที (เมนู/เซนเซอร์เปลี่ยนเลย)
       _renderRobotCards();
       _updateRobotInfo(m.id);
     });
@@ -1777,16 +1780,34 @@ function _updateRobotInfo(id) {
   `;
 }
 
+/** ใช้งานหุ่น (sim + เมนูบล็อก + เซนเซอร์ + กระป๋อง) — ไม่ปิด popup */
+function _applyRobotModelFull(model, opts = {}) {
+  if (!model) return;
+  _selectedRobotId = model.id;
+  sim.applyRobotModel(model);
+  // หุ่นกำหนดเซนเซอร์เอง → เคลียร์ preset override ของ Robot Config (ให้ใช้เซนเซอร์ของหุ่น)
+  if (model.sensors?.line?.length && sim._robotConfig) sim._robotConfig.sensorSlots = null;
+  try { localStorage.setItem(ROBOT_LS_KEY, model.id); } catch(_) {}
+  // หุ่นคีบ → วางกระป๋องตัวอย่าง · หุ่นอื่น → ล้างกระป๋อง
+  if (model.gripper) sim.spawnDemoCans?.(); else sim.clearCans?.();
+  sim.draw?.();
+  // สลับเมนูบล็อกให้ตรงกับหุ่น (per-robot toolbox)
+  if (typeof BlockEditor !== 'undefined' && BlockEditor.rebuildToolbox) BlockEditor.rebuildToolbox(model);
+  // สลับ mesh หุ่น 3D ให้ตรง (launcher ↔ gripper) — show() จะ rebuild เองตอนเปิด ถ้ายังไม่เปิด
+  if (window._renderer3d?.active) window._renderer3d.rebuildRobot?.(model);
+  const sbRobot = document.getElementById('sb-robot');
+  if (sbRobot) sbRobot.textContent = '🤖 ' + model.name;
+  _updateSensorLabelsUI(model);
+  // สร้างการ์ด IR ตามเซนเซอร์ของหุ่น (หน้า/หลัง — รองรับ 4–16 ตัว)
+  if (typeof DataPanel !== 'undefined' && DataPanel.buildIRCards) DataPanel.buildIRCards(model);
+  if (opts.log !== false) log(`🤖 ใช้หุ่น: ${model.name} (${model.widthCm}×${model.heightCm} cm)`, 'info');
+}
+
 function applyRobotFromSelector() {
   if (!_selectedRobotId) return;
   const model = typeof getRobotModel === 'function' ? getRobotModel(_selectedRobotId) : null;
   if (!model) return;
-  sim.applyRobotModel(model);
-  try { localStorage.setItem(ROBOT_LS_KEY, _selectedRobotId); } catch(_) {}
-  const sbRobot = document.getElementById('sb-robot');
-  if (sbRobot) sbRobot.textContent = '🤖 ' + model.name;
-  _updateSensorLabelsUI(model);
-  log(`🤖 เลือกหุ่นยนต์: ${model.name} (${model.widthCm}×${model.heightCm} cm, ระยะล้อ ${model.wheelbaseCm} cm)`, 'info');
+  _applyRobotModelFull(model);
   closeRobotSelector();
 }
 
@@ -2119,19 +2140,18 @@ async function compileAndRun() {
     sim.trail    = [];
     sim._stopped = false;
     sim._simMs   = 0;
+    sim._ammo      = { front: 4, back: 4 };
+    sim._kickAnims = [];
     sim._pins.clear();
     sim._pinModes.clear();
     sim._sensors = new Float32Array(9).fill(512);
     if (sim.physics) sim.physics.reset();
     if (sim.sensors) sim.sensors.reset();
-    if (sim.world) {
-      sim.world.obstacles = sim.world.obstacles.filter(o => !o._kicked);
-      sim.world.resetMission();
-      const mapMeta = getImageMaps()[currentMap] ||
-        (typeof FOLDER_MAP_ENTRIES !== 'undefined' && FOLDER_MAP_ENTRIES[currentMap]);
-      if (mapMeta?.rule && typeof RuleRegistry !== 'undefined' && RuleRegistry.activeId() === mapMeta.rule) {
-        RuleRegistry.reset();
-      }
+    sim._clearRuntimeObstacles?.();
+    const mapMeta = getImageMaps()[currentMap] ||
+      (typeof FOLDER_MAP_ENTRIES !== 'undefined' && FOLDER_MAP_ENTRIES[currentMap]);
+    if (mapMeta?.rule && typeof RuleRegistry !== 'undefined' && RuleRegistry.activeId() === mapMeta.rule) {
+      RuleRegistry.reset();
     }
     const _sp = sim._clampSpawn(_px, _py);
     sim._state.x   = _sp.x;
@@ -2147,7 +2167,9 @@ async function compileAndRun() {
     sim._sensors = new Float32Array(9).fill(512);
     sim._stopped = false;
     sim._simMs   = 0;
-    sim.setMap(currentMap);          // สร้าง world+physics+sensors ครั้งเดียว
+    sim._ammo      = { front: 4, back: 4 };
+    sim._kickAnims = [];
+    sim.setMap(currentMap);          // สร้าง world+physics+sensors ครั้งเดียว (+ ล้างลูกบาศก์ runtime)
     sim._state.x   = _px;
     sim._state.y   = _py;
     sim._state.dir = _pd;
@@ -2266,12 +2288,9 @@ function _imageMapReset(key) {
   sim._sensors = new Float32Array(9).fill(512);
   if (sim.physics) sim.physics.reset();
   if (sim.sensors) sim.sensors.reset();
-  if (sim.world) {
-    sim.world.obstacles = sim.world.obstacles.filter(o => !o._kicked);  // ← เก็บ cube ออก
-    sim.world.resetMission();
-    if (m?.rule && typeof RuleRegistry !== 'undefined' && RuleRegistry.activeId() === m.rule) {
-      RuleRegistry.reset();
-    }
+  sim._clearRuntimeObstacles?.();
+  if (m?.rule && typeof RuleRegistry !== 'undefined' && RuleRegistry.activeId() === m.rule) {
+    RuleRegistry.reset();
   }
   const _sp = sim._clampSpawn(m?.startX ?? (sim.COLS / 2), m?.startY ?? (sim.ROWS * 0.75));
   sim._state = {
@@ -2280,6 +2299,8 @@ function _imageMapReset(key) {
     dir: m?.startDir ?? (-Math.PI / 2),
     m1: 0, m2: 0,
   };
+  // หุ่นคีบ: คายมือ + คืนกระป๋องกลับที่เดิม (สาขานี้ไม่ได้เรียก sim.reset())
+  sim.resetGripper?.();
 }
 
 /** Sync 3D renderer หลัง reset ทุกประเภท:
